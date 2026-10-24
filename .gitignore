@@ -21,3 +21,5 @@ Thumbs.db
 
 # 部署备份
 docker-compose.yml.bak*
+# 本地截图（tools/shot.py 的产物，不入库）
+shots/
