@@ -41,15 +41,17 @@ def maintenance_loop(store: Store, provisioner, interval: int, stop: threading.E
     """后台维护：关超时订单、处理到期实例、每日备份。"""
     while not stop.wait(interval):
         try:
-            closed = store.order_close_stale()
+            closed = store.order_close_stale(store.get_int("order_expire_minutes", 120))
             if closed:
                 core.log("关闭超时订单 %d 笔" % closed)
         except Exception as exc:  # noqa: BLE001
             core.log("关闭超时订单失败：%s" % exc, "ERROR")
         try:
-            changed = provisioner.expire_check()
+            marked = provisioner.expire_check() or {}
+            changed = int(marked.get("suspend", 0)) + int(marked.get("terminate", 0))
             if changed:
-                core.log("到期实例状态更新 %d 台" % changed)
+                core.log("到期实例状态更新 %d 台（暂停 %d / 销毁 %d）"
+                         % (changed, marked.get("suspend", 0), marked.get("terminate", 0)))
         except Exception as exc:  # noqa: BLE001
             core.log("到期检查失败：%s" % exc, "ERROR")
         try:
