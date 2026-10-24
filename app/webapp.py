@@ -70,6 +70,10 @@ def _register_routes() -> None:
     route("POST", r"/login", views_shop.login_submit)
     route("GET", r"/register", views_shop.register_page)
     route("POST", r"/register", views_shop.register_submit)
+    route("GET", r"/forgot", views_shop.forgot_page)
+    route("POST", r"/forgot", views_shop.forgot_submit)
+    route("GET", r"/reset", views_shop.reset_page)
+    route("POST", r"/reset", views_shop.reset_submit)
     route("GET", r"/logout", views_shop.logout)
     # 用户中心
     route("GET", r"/user", views_shop.user_home, "user")
@@ -113,6 +117,7 @@ def _register_routes() -> None:
     route("POST", r"/admin/users/(?P<uid>\d+)/balance", views_admin.user_balance_adjust, "admin")
     route("POST", r"/admin/users/(?P<uid>\d+)/status", views_admin.user_status_set, "admin")
     route("POST", r"/admin/users/(?P<uid>\d+)/password", views_admin.user_password_reset, "admin")
+    route("GET", r"/admin/resets", views_admin.resets_page, "admin")
     route("GET", r"/admin/verifications", views_admin.verifications_page, "admin")
     route("GET", r"/admin/verifications/(?P<vid>\d+)", views_admin.verification_detail, "admin")
     route("POST", r"/admin/verifications/(?P<vid>\d+)/approve", views_admin.verification_approve, "admin")

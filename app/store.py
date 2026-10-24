@@ -264,6 +264,21 @@ CREATE TABLE IF NOT EXISTS verifications (
 );
 CREATE INDEX IF NOT EXISTS idx_verify_user ON verifications(user_id);
 CREATE INDEX IF NOT EXISTS idx_verify_status ON verifications(status);
+
+CREATE TABLE IF NOT EXISTS password_resets (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    token        TEXT NOT NULL UNIQUE,
+    channel      TEXT NOT NULL DEFAULT 'manual',
+    target       TEXT DEFAULT '',
+    ip           TEXT DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    created_at   TEXT NOT NULL,
+    expires_at   TEXT NOT NULL,
+    used_at      TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_reset_token ON password_resets(token);
+CREATE INDEX IF NOT EXISTS idx_reset_user ON password_resets(user_id);
 """
 
 DEFAULT_SETTINGS = {
@@ -295,6 +310,14 @@ DEFAULT_SETTINGS = {
     "realname_notice": "根据《网络安全法》与主机实名制要求，购买云服务器前需完成实名认证。审核通常在 1 个工作日内完成。",
     "realname_required_types": "idcard,passport,hkmo,taiwan",
     "tos": "1. 禁止用于任何违法违规用途。\n2. 服务开通后 24 小时内可申请退款（未违反使用条款）。\n3. 请自行做好数据备份，本平台不承担数据丢失责任。",
+    "smtp_enabled": "0",
+    "smtp_host": "",
+    "smtp_port": "465",
+    "smtp_user": "",
+    "smtp_pass": "",
+    "smtp_from": "",
+    "smtp_ssl": "1",
+    "reset_expire_minutes": "30",
 }
 
 ADMIN_SETTING_KEYS = list(DEFAULT_SETTINGS.keys())
@@ -590,6 +613,76 @@ class Store:
         if not user:
             return False
         return (user.get("realname_status") or "none") == "approved"
+
+
+    # ------------------------------------------------------------ 找回密码
+    def reset_create(self, uid: int, channel: str = "manual", target: str = "", ip: str = "") -> dict:
+        """生成一次性重置令牌，并把该用户其它未用令牌作废。"""
+        minutes = max(5, min(1440, self.get_int("reset_expire_minutes", 30)))
+        now = core.now()
+        token = core.gen_token(24)
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE password_resets SET status='expired' WHERE user_id=? AND status='pending'", (uid,))
+            self.conn.execute(
+                "INSERT INTO password_resets(user_id, token, channel, target, ip, status, created_at, expires_at)"
+                " VALUES(?,?,?,?,?,'pending',?,?)",
+                (uid, token, channel, (target or "")[:120], ip or "",
+                 now.strftime("%Y-%m-%d %H:%M:%S"),
+                 (now + core.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")),
+            )
+            self.conn.commit()
+        return self.q1("SELECT * FROM password_resets WHERE token=?", (token,)) or {}
+
+    def reset_by_token(self, token: str) -> dict | None:
+        if not token:
+            return None
+        return self.q1(
+            "SELECT r.*, u.email, u.phone, u.name AS user_name FROM password_resets r"
+            " LEFT JOIN users u ON u.id=r.user_id WHERE r.token=?", (token,))
+
+    def reset_valid(self, token: str) -> dict | None:
+        """令牌可用（存在、未用、未过期）时返回记录。"""
+        row = self.reset_by_token(token)
+        if not row:
+            return None
+        if row.get("status") != "pending":
+            return None
+        if (row.get("expires_at") or "") <= core.now_str():
+            return None
+        return row
+
+    def reset_consume(self, rid: int) -> None:
+        self.x("UPDATE password_resets SET status='used', used_at=? WHERE id=?", (core.now_str(), rid))
+
+    def reset_requests(self, status: str = "", limit: int = 20, offset: int = 0) -> list[dict]:
+        sql = ("SELECT r.*, u.email, u.phone, u.name AS user_name, u.status AS user_status"
+               " FROM password_resets r LEFT JOIN users u ON u.id=r.user_id WHERE 1=1")
+        params = []
+        if status:
+            sql += " AND r.status=?"
+            params.append(status)
+        sql += " ORDER BY r.id DESC LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
+        return self.q(sql, tuple(params))
+
+    def reset_requests_count(self, status: str = "") -> int:
+        sql = "SELECT COUNT(*) FROM password_resets WHERE 1=1"
+        params = []
+        if status:
+            sql += " AND status=?"
+            params.append(status)
+        return core.safe_int(self.scalar(sql, tuple(params)))
+
+    def reset_pending_count(self) -> int:
+        return core.safe_int(self.scalar(
+            "SELECT COUNT(*) FROM password_resets WHERE status='pending' AND expires_at > ?",
+            (core.now_str(),)))
+
+    def session_delete_user(self, uid: int) -> int:
+        with self._write_lock:
+            cur = self.conn.execute("DELETE FROM sessions WHERE user_id=?", (uid,))
+            return cur.rowcount or 0
 
     # ------------------------------------------------------------ 会话
     def session_create(self, uid: int, scope: str = "web", ip: str = "", ua: str = "") -> str:

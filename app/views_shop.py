@@ -9,6 +9,7 @@ from __future__ import annotations
 import urllib.parse
 
 from . import core
+from . import mailer
 from .views_common import (breadcrumb, csrf_field, empty_state, field, money, pill, realname_pill,
                            redirect, redirect_with, render, stat_card, status_pill, table)
 
@@ -46,7 +47,8 @@ def error_page(ctx, title: str, hint: str = "", status: int = 400):
                 f"font-weight:600;text-decoration:none}}</style></head><body><div class='box'>"
                 f"<h1>{core.esc(title)}</h1><p>{core.esc(hint)}</p>"
                 f"<a href='/'>返回首页</a></div></body></html>")
-    return _ok(ctx, title, body)
+    _code, _headers, _doc = _ok(ctx, title, body)
+    return status, _headers, _doc
 
 
 def not_found_base(ctx):
@@ -611,6 +613,7 @@ def login_page(ctx):
     {field('密码', 'password', '', type='password', required=True, placeholder='输入密码')}
     <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/user'))}">
     <button class="btn btn-primary btn-block btn-lg" type="submit">登录</button>
+    <p class="auth-alt"><a href="/forgot">忘记密码？</a></p>
     <p class="auth-alt">还没有账号？<a href="/register">立即注册</a></p>
   </form>
 </section>""")
@@ -636,6 +639,87 @@ def login_submit(ctx):
     headers["_set_cookie"] = "sid=%s; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" % token
     return 302, headers, body
 
+
+
+# ---------------------------------------------------------------- 找回密码
+
+def forgot_page(ctx):
+    if ctx["user"]:
+        return redirect("/user")
+    return _ok(ctx, "找回密码", f"""
+<section class="auth-wrap">
+  <form class="panel auth-card" method="post" action="/forgot">
+    {csrf_field(ctx)}
+    <h1>找回密码</h1>
+    <p class="muted">输入注册时填写的邮箱、手机号或账号名</p>
+    {field('账号', 'account', ctx['query'].get('account', ''), required=True, placeholder='邮箱 / 手机号 / 账号')}
+    <button class="btn btn-primary btn-block btn-lg" type="submit">提交申请</button>
+    <p class="auth-alt">想起来了？<a href="/login">返回登录</a></p>
+    <p class="auth-alt">还没有账号？<a href="/register">立即注册</a></p>
+  </form>
+</section>""")
+
+def forgot_submit(ctx):
+    store = ctx["store"]
+    account = (ctx["form"].get("account") or "").strip()
+    user = store.user_by_login(account) if account else None
+    if user and user.get("status") == "active":
+        target = user.get("email") or user.get("phone") or account
+        channel = "email" if core.is_email(target) else ("sms" if core.is_phone(target) else "manual")
+        rec = store.reset_create(user["id"], channel, target, ctx["ip"])
+        site = store.get("site_name") or "KJ云主机"
+        link = ((store.get("site_url") or "").rstrip("/")) + "/reset?token=" + rec.get("token", "")
+        minutes = store.get_int("reset_expire_minutes", 30)
+        if channel == "email":
+            mailer.send_mail(
+                store, target, "【%s】找回密码" % site,
+                "%s\n\n你正在找回 %s 的登录密码，请打开下面的链接设置新密码（%d 分钟内有效，仅可使用一次）：\n%s\n\n如果这不是你本人的操作，请忽略本邮件。"
+                % (site, account, minutes, link))
+        store.audit(user["id"], "reset_request", account, channel, ctx["ip"])
+    # 无论账号是否存在都返回同一提示，避免被用来探测注册邮箱
+    return redirect_with(
+        store, "/forgot", "ok",
+        "如果该账号存在，重置指引已经发出。若长时间未收到邮件，请提交工单或联系客服获取重置链接。")
+
+def reset_page(ctx):
+    store = ctx["store"]
+    token = (ctx["query"].get("token") or "").strip()
+    rec = store.reset_valid(token)
+    if not rec:
+        return error_page(ctx, "链接已失效", "该重置链接不存在、已被使用或已过期，请重新申请。", 400)
+    who = rec.get("user_name") or rec.get("email") or ("用户 #%s" % rec.get("user_id"))
+    return _ok(ctx, "重置密码", f"""
+<section class="auth-wrap">
+  <form class="panel auth-card" method="post" action="/reset">
+    {csrf_field(ctx)}
+    <h1>设置新密码</h1>
+    <p class="muted">正在为 {core.esc(who)} 重置密码</p>
+    <input type="hidden" name="token" value="{core.esc(token)}">
+    {field('新密码', 'password', '', type='password', required=True, placeholder='至少 8 位', hint='建议字母+数字组合')}
+    {field('确认新密码', 'password2', '', type='password', required=True, placeholder='再输入一次')}
+    <button class="btn btn-primary btn-block btn-lg" type="submit">确认重置</button>
+    <p class="auth-alt"><a href="/login">返回登录</a></p>
+  </form>
+</section>""")
+
+def reset_submit(ctx):
+    store = ctx["store"]
+    token = (ctx["form"].get("token") or "").strip()
+    rec = store.reset_valid(token)
+    if not rec:
+        return error_page(ctx, "链接已失效", "该重置链接不存在、已被使用或已过期，请重新申请。", 400)
+    password = ctx["form"].get("password") or ""
+    password2 = ctx["form"].get("password2") or ""
+    if len(password) < 8:
+        return redirect_with(store, "/reset?token=" + token, "danger", "密码至少 8 位")
+    if password != password2:
+        return redirect_with(store, "/reset?token=" + token, "danger", "两次输入的密码不一致")
+    uid = core.safe_int(rec.get("user_id"))
+    store.user_set_password(uid, password)
+    store.reset_consume(rec["id"])
+    store.session_delete_user(uid)
+    store.audit(uid, "reset_password", str(uid), "by_token", ctx["ip"])
+    return redirect_with(store, "/login", "ok", "密码已重置，请用新密码登录")
 
 def register_page(ctx):
     if ctx["user"]:

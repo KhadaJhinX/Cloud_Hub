@@ -15,8 +15,8 @@ import urllib.parse
 
 from . import core
 from .drivers import driver_choices, get_driver
-from .views_common import (csrf_field, empty_state, field, money, realname_pill, redirect, redirect_with,
-                           render, stat_card, status_pill, table)
+from .views_common import (csrf_field, empty_state, field, money, pill, realname_pill, redirect,
+                           redirect_with, render, stat_card, status_pill, table)
 
 PER_PAGE = 20
 SESSION_MAX_AGE = 2592000
@@ -28,6 +28,7 @@ NAV_ITEMS = [
     ("/admin/orders", "订单", "orders"),
     ("/admin/services", "云主机", "services"),
     ("/admin/users", "用户", "users"),
+    ("/admin/resets", "密码重置", "resets"),
     ("/admin/verifications", "实名审核", "verifications"),
     ("/admin/products", "产品", "products"),
     ("/admin/plans", "套餐", "plans"),
@@ -1709,6 +1710,19 @@ def settings_page(ctx):
         field('启用 QQ 钱包', 'epay_qqpay', settings.get('epay_qqpay') or '0', options=FLAG_OPTIONS),
         field('启用云闪付', 'epay_unionpay', settings.get('epay_unionpay') or '0', options=FLAG_OPTIONS),
     ])
+    mail_block = "".join([
+        field('启用邮件发送', 'smtp_enabled', settings.get('smtp_enabled') or '0', options=FLAG_OPTIONS),
+        field('SMTP 服务器', 'smtp_host', settings.get('smtp_host') or '', placeholder='smtp.qq.com'),
+        field('SMTP 端口', 'smtp_port', settings.get('smtp_port') or '465', type='number'),
+        field('使用 SSL', 'smtp_ssl', settings.get('smtp_ssl') or '1', options=FLAG_OPTIONS,
+              hint='465 端口用 SSL；587 一般关闭 SSL 走 STARTTLS'),
+        field('SMTP 账号', 'smtp_user', settings.get('smtp_user') or '', placeholder='you@qq.com'),
+        field('SMTP 密码/授权码', 'smtp_pass', settings.get('smtp_pass') or '', type='password',
+              hint='留空表示不修改'),
+        field('发件人地址', 'smtp_from', settings.get('smtp_from') or '', placeholder='留空则用 SMTP 账号'),
+        field('重置链接有效期（分钟）', 'reset_expire_minutes', settings.get('reset_expire_minutes') or '30',
+              type='number', hint='5 ~ 1440'),
+    ])
     biz_block = "".join([
         field('未支付订单超时（分钟）', 'order_expire_minutes', settings.get('order_expire_minutes') or '120',
               type='number', hint='超时后自动关闭'),
@@ -1732,6 +1746,11 @@ def settings_page(ctx):
     <p class="muted small">回调地址：{core.esc((settings.get('site_url') or '') + '/epay/notify')}</p>
   </section>
   <section class="panel">
+    <div class="panel-head"><h3>邮件与找回密码</h3><span class="muted small">SMTP 可选，不配也能用</span></div>
+    <div class="form-grid">{mail_block}</div>
+    <p class="muted small">未配置 SMTP 时，用户提交的找回申请会进入「密码重置」页，由管理员把链接发给用户。</p>
+  </section>
+  <section class="panel">
     <div class="panel-head"><h3>业务参数</h3></div>
     <div class="form-grid">{biz_block}</div>
   </section>
@@ -1749,9 +1768,10 @@ def settings_save(ctx):
     store = ctx["store"]
     form = ctx["form"]
     text_keys = ["site_name", "site_subtitle", "site_url", "domain", "site_notice", "manual_pay_text",
-                 "epay_url", "epay_api_url", "epay_pid", "tos"]
+                 "epay_url", "epay_api_url", "epay_pid", "tos",
+                 "smtp_host", "smtp_user", "smtp_from"]
     flag_keys = ["register_enabled", "epay_alipay", "epay_wxpay", "epay_qqpay", "epay_unionpay",
-                 "auto_provision", "ticket_enabled"]
+                 "auto_provision", "ticket_enabled", "smtp_enabled", "smtp_ssl"]
     data = {}
     for key in text_keys:
         data[key] = (form.get(key) or "").strip()
@@ -1760,6 +1780,11 @@ def settings_save(ctx):
     data["order_expire_minutes"] = str(max(5, core.safe_int(form.get("order_expire_minutes"), 120)))
     data["invite_bonus_cents"] = str(core.yuan_to_cents(form.get("invite_bonus_cents")))
     data["default_node_id"] = str(core.safe_int(form.get("default_node_id"), 0))
+    data["smtp_port"] = str(max(1, core.safe_int(form.get("smtp_port"), 465)))
+    data["reset_expire_minutes"] = str(max(5, min(1440, core.safe_int(form.get("reset_expire_minutes"), 30))))
+    smtp_secret = (form.get("smtp_pass") or "").strip()
+    if smtp_secret:
+        data["smtp_pass"] = smtp_secret
     secret = (form.get("epay_key") or "").strip()
     if secret:
         data["epay_key"] = secret
@@ -1769,6 +1794,60 @@ def settings_save(ctx):
     store.audit(ctx["user"]["id"], "settings_save", "settings", ",".join(sorted(data)), ctx["ip"])
     return redirect_with(store, "/admin/settings", "ok", "设置已保存")
 
+
+
+# ---------------------------------------------------------------- 密码重置
+
+def resets_page(ctx):
+    store = ctx["store"]
+    status = (ctx["query"].get("status") or "").strip()
+    page = _page_no(ctx)
+    size = 20
+    total = store.reset_requests_count(status)
+    rows = store.reset_requests(status, size, (page - 1) * size)
+    base = (store.get("site_url") or "").rstrip("/")
+    now_s = core.now_str()
+
+    def state_of(row):
+        st = row.get("status") or "pending"
+        if st == "pending" and (row.get("expires_at") or "") <= now_s:
+            return ("已过期", "muted")
+        return {
+            "pending": ("待使用", "warn"),
+            "used": ("已使用", "ok"),
+            "expired": ("已作废", "muted"),
+        }.get(st, (st, "muted"))
+
+    body_rows = []
+    for row in rows:
+        label, tone = state_of(row)
+        who = row.get("user_name") or row.get("email") or ("用户 #%s" % row.get("user_id"))
+        link = (base + "/reset?token=" + (row.get("token") or "")) if label == "待使用" else "—"
+        body_rows.append([
+            core.esc(row.get("created_at") or ""),
+            core.esc('%s<br><span class="muted small">%s</span>' % (who, row.get("email") or row.get("phone") or "")),
+            core.esc(row.get("channel") or "manual"),
+            core.esc(row.get("target") or ""),
+            pill(label, tone),
+            ('<span class="mono small" data-copy="%s" style="cursor:pointer;word-break:break-all">%s</span>'
+             % (core.esc(link), core.esc(link))) if link != "—" else "—",
+            core.esc(row.get("expires_at") or ""),
+        ])
+    table_html = table(["申请时间", "用户", "渠道", "发往", "状态", "重置链接（点击复制）", "有效期至"],
+                       body_rows, "暂无重置申请")
+    filters = ('<div class="filter-row"><a class="btn btn-ghost" href="/admin/resets">全部</a>'
+               '<a class="btn btn-ghost" href="/admin/resets?status=pending">待使用</a>'
+               '<a class="btn btn-ghost" href="/admin/resets?status=used">已使用</a>'
+               '<a class="btn btn-ghost" href="/admin/resets?status=expired">已作废</a></div>')
+    body = f"""<div class="page-head"><h1>密码重置</h1>
+<p class="muted">用户在「找回密码」提交的申请会出现在这里。核对身份后，把重置链接发给对方即可。</p></div>
+<section class="panel">
+  {filters}
+  <p class="muted small">链接一次有效，过期时间由「系统设置 → 邮件与找回密码」控制；站点未配置邮件服务时，只能从这里取链接。</p>
+  {table_html}
+  {_pager(total, page, '/admin/resets', {'status': status})}
+</section>"""
+    return _page(ctx, "密码重置", body, "resets")
 
 # ---------------------------------------------------------------- 操作日志
 
