@@ -50,6 +50,15 @@ def icon_url() -> str:
     return "/static/favicon.ico?v=" + asset_v("favicon.ico")
 
 
+def logo_url() -> str:
+    """导航/页脚的品牌图与头像用小尺寸 PNG（favicon.ico 是多尺寸大图标，当<img>用会拖慢首屏）。"""
+    return "/static/logo-64.png?v=" + asset_v("logo-64.png")
+
+
+def touch_icon_url() -> str:
+    return "/static/apple-touch-icon.png?v=" + asset_v("apple-touch-icon.png")
+
+
 
 # ---------------------------------------------------------------- 基础工具
 
@@ -151,7 +160,7 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
 <meta name="description" content="{core.esc(desc)}">
 {links}
 <link rel="icon" type="image/x-icon" href="{icon_url()}">
-<link rel="apple-touch-icon" href="{icon_url()}">
+<link rel="apple-touch-icon" sizes="180x180" href="{touch_icon_url()}">
 </head>
 <body class="{body_cls}">
 {nav(ctx, active)}
@@ -179,7 +188,7 @@ def nav(ctx: dict, active: str = "") -> str:
         account = f"""
       <div class="nav-account">
         <a class="nav-user" href="/user">
-          <span class="avatar"><img src="{icon_url()}" alt=""></span>
+          <span class="avatar"><img src="{logo_url()}" alt="" width="64" height="64"></span>
           <span class="nav-user-name">{core.esc(user.get('name') or user.get('email'))}</span>
         </a>
         <div class="nav-menu">
@@ -202,7 +211,7 @@ def nav(ctx: dict, active: str = "") -> str:
     return f"""<header class="nav">
   <div class="nav-inner">
     <a class="brand" href="/">
-      <img class="brand-mark" src="{icon_url()}" alt="{core.esc(site)}" width="34" height="34">
+      <img class="brand-mark" src="{logo_url()}" alt="{core.esc(site)}" width="34" height="34" decoding="async">
       <span class="brand-text"><b>{core.esc(site)}</b><em>{core.esc(settings.get('site_subtitle') or '云服务器')}</em></span>
     </a>
     <nav class="nav-links">
@@ -229,7 +238,7 @@ def footer(ctx: dict) -> str:
     return f"""<footer class="footer">
   <div class="footer-inner">
     <div class="footer-brand">
-      <div class="brand brand-footer"><img class="brand-mark" src="{icon_url()}" alt="" width="34" height="34"><b>{core.esc(site)}</b></div>
+      <div class="brand brand-footer"><img class="brand-mark" src="{logo_url()}" alt="" width="34" height="34" decoding="async"><b>{core.esc(site)}</b></div>
       <p>{core.esc(settings.get('site_footer') or '稳定 · 快速 · 值得信赖')}</p>
     </div>
     <div class="footer-cols">
