@@ -443,6 +443,8 @@ def main() -> int:
         s, _h, b = c2.get("/admin/resets")
         check("\u540e\u53f0\u300c\u5bc6\u7801\u91cd\u7f6e\u300d\u9875 \u2192 200", s == 200, "status=%s" % s)
         check("\u540e\u53f0\u5217\u8868\u542b\u8be5\u7528\u6237", login in b, "len=%d" % len(b))
+        check("\u540e\u53f0\u5217\u8868\u6e32\u67d3\u4e3a\u8868\u683c\u5355\u5143\u683c", "<td>" in b and "['" not in b,
+              "has_td=%s has_repr=%s" % ("<td>" in b, "['" in b))
         s, _h, b = c2.get("/admin/settings")
         check("\u8bbe\u7f6e\u9875\u542b\u90ae\u4ef6\u9762\u677f", s == 200 and 'name="smtp_host"' in b, "status=%s" % s)
 

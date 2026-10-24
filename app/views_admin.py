@@ -1810,8 +1810,10 @@ def resets_page(ctx):
 
     def state_of(row):
         st = row.get("status") or "pending"
-        if st == "pending" and (row.get("expires_at") or "") <= now_s:
-            return ("已过期", "muted")
+        if st == "pending":
+            exp = core.fmt_time(row.get("expires_at"), "%Y-%m-%d %H:%M:%S")
+            if exp != "-" and exp <= now_s:
+                return ("已过期", "muted")
         return {
             "pending": ("待使用", "warn"),
             "used": ("已使用", "ok"),
@@ -1823,16 +1825,20 @@ def resets_page(ctx):
         label, tone = state_of(row)
         who = row.get("user_name") or row.get("email") or ("用户 #%s" % row.get("user_id"))
         link = (base + "/reset?token=" + (row.get("token") or "")) if label == "待使用" else "—"
-        body_rows.append([
-            core.esc(row.get("created_at") or ""),
-            core.esc('%s<br><span class="muted small">%s</span>' % (who, row.get("email") or row.get("phone") or "")),
-            core.esc(row.get("channel") or "manual"),
-            core.esc(row.get("target") or ""),
-            pill(label, tone),
-            ('<span class="mono small" data-copy="%s" style="cursor:pointer;word-break:break-all">%s</span>'
-             % (core.esc(link), core.esc(link))) if link != "—" else "—",
-            core.esc(row.get("expires_at") or ""),
-        ])
+        sub = row.get("email") or row.get("phone") or ""
+        link_html = ('<span class="mono small" data-copy="%s" style="cursor:pointer;word-break:break-all">%s</span>'
+                     % (core.esc(link), core.esc(link))) if link != "\u2014" else "\u2014"
+        body_rows.append(
+            "<td>%s</td>"
+            "<td>%s<div class='muted small'>%s</div></td>"
+            "<td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>"
+            % (core.esc(core.fmt_time(row.get("created_at"))),
+               core.esc(who), core.esc(sub),
+               core.esc(row.get("channel") or "manual"),
+               core.esc(row.get("target") or ""),
+               pill(label, tone),
+               link_html,
+               core.esc(core.fmt_time(row.get("expires_at")))))
     table_html = table(["申请时间", "用户", "渠道", "发往", "状态", "重置链接（点击复制）", "有效期至"],
                        body_rows, "暂无重置申请")
     filters = ('<div class="filter-row"><a class="btn btn-ghost" href="/admin/resets">全部</a>'
