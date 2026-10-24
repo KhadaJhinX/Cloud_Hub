@@ -15,7 +15,7 @@
   --text-mute: #7c8899;
   --primary: #2563eb;
   --primary-2: #0891b2;
-  --grad: linear-gradient(135deg, #3b82f6, #22d3ee);
+  --grad: linear-gradient(135deg, #2563eb, #0891b2);
   --ok: #16a34a;
   --warn: #d97706;
   --danger: #dc2626;
@@ -118,6 +118,16 @@ hr, .divider { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   border: 1px solid var(--line);
   border-radius: var(--radius);
 }
+.side-brand {
+  padding: 4px 12px 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: .04em;
+}
+
 .side-link {
   display: block;
   padding: 9px 12px;
@@ -128,9 +138,9 @@ hr, .divider { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 }
 .side-link:hover { background: var(--panel-2); color: var(--text); opacity: 1; }
 .side-link.is-active {
-  background: linear-gradient(135deg, rgba(59, 130, 246, .18), rgba(34, 211, 238, .12));
+  background: linear-gradient(135deg, rgba(37, 99, 235, .18), rgba(37, 99, 235, .12));
   color: var(--text);
-  box-shadow: inset 0 0 0 1px rgba(34, 211, 238, .25);
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, .25);
 }
 .side-link.is-danger { color: #b91c1c; }
 
@@ -196,7 +206,7 @@ hr, .divider { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   border-color: transparent;
   color: #ffffff;
   font-weight: 600;
-  box-shadow: 0 4px 16px rgba(34, 211, 238, .2);
+  box-shadow: 0 4px 16px rgba(37, 99, 235, .2);
 }
 .btn-primary:hover { background: var(--grad); color: #ffffff; filter: brightness(1.08); }
 .btn-ghost { background: transparent; }
@@ -239,7 +249,7 @@ hr, .divider { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
 }
 .input:focus {
   border-color: var(--primary-2);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, .14);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, .14);
 }
 textarea.input { min-height: 110px; resize: vertical; line-height: 1.65; }
 select.input { appearance: none; padding-right: 28px;
@@ -457,8 +467,8 @@ table.table td .pill { margin-right: 4px; }
 }
 .msg-staff {
   align-self: flex-end;
-  background: rgba(34, 211, 238, .07);
-  border-color: rgba(34, 211, 238, .25);
+  background: rgba(37, 99, 235, .07);
+  border-color: rgba(37, 99, 235, .25);
 }
 .msg-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
 .msg-head b { font-size: 13px; }
