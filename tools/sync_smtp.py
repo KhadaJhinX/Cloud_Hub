@@ -19,7 +19,11 @@ import os
 import sqlite3
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_ROOT = os.environ.get("CLOUD_ROOT") or os.path.dirname(_HERE)
+if not os.path.isdir(os.path.join(_ROOT, "app")):
+    _ROOT = "/app"  # 容器内
+sys.path.insert(0, _ROOT)
 
 from app import mailer  # noqa: E402
 from app.store import Store  # noqa: E402
