@@ -181,12 +181,25 @@ def login_submit(ctx):
 
 
 def logout(ctx):
+    """退出后台。
+
+    管理员会话（asid）与前台会话（sid）同属一个账号体系，必须一起清掉：
+    否则 sid 仍能让 /admin 通过鉴权，点退出后被弹回后台，看起来像"点了没反应"。
+    """
     store = ctx["store"]
     user = ctx.get("user") or {}
     if user.get("id"):
         store.audit(user["id"], "admin_logout", "", "", ctx["ip"])
+    cookies = ctx.get("cookies") or {}
+    for name in ("asid", "sid"):
+        token = cookies.get(name, "")
+        if token:
+            store.session_delete(token)
     _, headers, body = redirect("/admin/login")
-    headers["_set_cookie"] = "asid=; Path=/; Max-Age=0; HttpOnly"
+    headers["_set_cookie"] = [
+        "asid=; Path=/; Max-Age=0; HttpOnly",
+        "sid=; Path=/; Max-Age=0; HttpOnly",
+    ]
     return 302, headers, body
 
 

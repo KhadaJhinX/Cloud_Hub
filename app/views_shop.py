@@ -689,10 +689,16 @@ def register_submit(ctx):
 
 
 def logout(ctx):
-    token = ""
-    if ctx["user"]:
-        store = ctx["store"]
-        store.audit(ctx["user"]["id"], "logout", "", "", ctx["ip"])
+    """退出登录：前台后台一起退，并删除服务端会话记录。"""
+    store = ctx["store"]
+    user = ctx.get("user") or {}
+    if user.get("id"):
+        store.audit(user["id"], "logout", "", "", ctx["ip"])
+    cookies = ctx.get("cookies") or {}
+    for name in ("sid", "asid"):
+        token = cookies.get(name, "")
+        if token:
+            store.session_delete(token)
     _, headers, body = redirect("/")
     headers["_set_cookie"] = ["sid=; Path=/; Max-Age=0", "asid=; Path=/; Max-Age=0"]
     return 302, headers, body

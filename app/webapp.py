@@ -316,6 +316,7 @@ class CloudHubHandler(http.server.BaseHTTPRequestHandler):
             "flash": self._read_flash(),
             "now": core.now_str(),
             "is_admin": bool(user and user.get("role") == "admin"),
+            "cookies": dict(self.cookies),
             "epay": payments.EpayClient(self.store),
         }
         try:

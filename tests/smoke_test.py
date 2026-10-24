@@ -370,6 +370,36 @@ def main() -> int:
               {"realname", "realname_status"} <= user_cols, str(user_cols))
         check("无 500 响应", " -> 500 " not in logtext)
 
+        print("\n\033[36m▶ 10. 退出登录（前后台会话一起失效）\033[0m")
+        c3 = Client(PORT)
+        c3.get("/login")          # 先拿 csrf cookie
+        s, _h, _b = c3.post("/login", {"login": ADMIN_MAIL, "password": ADMIN_PASS})
+        check("管理员从前台登录 → 302 且拿到 sid", s == 302 and bool(c3.cookies.get("sid")),
+              "status=%s" % s)
+        c3.get("/admin/login")    # 再拿一次 csrf（登录后 cookie 会换）
+        s, _h, _b = c3.post("/admin/login", {"login": ADMIN_MAIL, "password": ADMIN_PASS})
+        check("管理员再登后台 → 302 且拿到 asid", s == 302 and bool(c3.cookies.get("asid")),
+              "status=%s" % s)
+        s, _h, b = c3.get("/admin")
+        check("双会话下 /admin → 200", s == 200, "status=%s" % s)
+        asid_before = c3.cookies.get("asid")
+        sid_before = c3.cookies.get("sid")
+        s, _h, b = c3.get("/admin/logout")
+        loc = "".join(_h.get("location", []))
+        check("侧栏退出登录 → 302 到 /admin/login", s == 302 and "/admin/login" in loc,
+              "status=%s loc=%s" % (s, loc))
+        check("退出后 asid 已清", not c3.cookies.get("asid"), str(c3.cookies))
+        check("退出后 sid 已清", not c3.cookies.get("sid"), str(c3.cookies))
+        s, _h, b = c3.get("/admin")
+        check("退出后 /admin 需重新登录（不再被弹回后台）", s == 302, "status=%s" % s)
+        s, _h, b = c3.get("/admin/login")
+        check("退出后 /admin/login → 200", s == 200, "status=%s" % s)
+        con = sqlite3.connect(db_path, timeout=10)
+        left = con.execute("SELECT COUNT(*) FROM sessions WHERE token IN (?,?)",
+                           (asid_before or "", sid_before or "")).fetchone()[0]
+        con.close()
+        check("服务端两条会话已删除", left == 0, "残留=%d" % left)
+
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         FAIL.append("测试脚本异常")
