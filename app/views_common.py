@@ -7,9 +7,44 @@ views_shop.py 与 views_admin.py 都从这里拿 render()/nav()/flash_bar()，
 
 from __future__ import annotations
 
+import hashlib
+import os
+
 from . import core
 
 BRAND = "KJ云主机"
+
+# ---------------------------------------------------------------- 静态资源版本
+
+# 静态资源的指纹缓存：{文件名: (mtime, size, 指纹)}
+# 用「文件内容 md5 前 8 位」做 ?v= 参数，CSS/JS 一改指纹就变，
+# 浏览器缓存（max-age=86400）自动失效，不用再让用户手动强刷。
+_ASSET_CACHE: dict[str, tuple[float, int, str]] = {}
+# 与 webapp.py 的静态服务保持同一口径：静态文件位于 <web_root>/static/
+_WEB_ROOT = os.path.join(
+    os.environ.get("WEB_ROOT") or os.path.join(
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web"),
+    "static")
+
+
+def asset_v(name: str) -> str:
+    """返回静态资源的版本指纹；文件不存在时退回 "1"。"""
+    path = os.path.join(_WEB_ROOT, name)
+    try:
+        st = os.stat(path)
+    except OSError:
+        return "1"
+    hit = _ASSET_CACHE.get(name)
+    if hit and hit[0] == st.st_mtime and hit[1] == st.st_size:
+        return hit[2]
+    try:
+        with open(path, "rb") as fp:
+            digest = hashlib.md5(fp.read()).hexdigest()[:8]
+    except OSError:
+        return "1"
+    _ASSET_CACHE[name] = (st.st_mtime, st.st_size, digest)
+    return digest
+
 
 # ---------------------------------------------------------------- 基础工具
 
@@ -98,8 +133,9 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
     user = ctx.get("user") or {}
     # css 支持逗号分隔的多份样式表，按顺序引入（后者覆盖前者）
     sheets = [s.strip() for s in str(css).split(",") if s.strip()] or ["shop"]
-    links = "\n".join('<link rel="stylesheet" href="/static/%s.css?v=1">' % core.esc(s) for s in sheets)
+    links = "\n".join('<link rel="stylesheet" href="/static/%s.css?v=%s">' % (core.esc(s), asset_v(s + ".css")) for s in sheets)
     body_cls = " ".join("theme-%s" % core.esc(s) for s in sheets)
+    js_v = asset_v("app.js")
     doc = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -118,7 +154,7 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
 {body}
 </main>
 {footer(ctx)}
-<script src="/static/app.js?v=1" defer></script>
+<script src="/static/app.js?v={js_v}" defer></script>
 </body>
 </html>"""
     return 200, {}, doc
