@@ -389,6 +389,31 @@ docker compose up -d --build      # 重建生效
 配色集中在 `web/static/shop.css` 顶部的 `:root`，改那里就能整体换色；
 `--grad-text` 专门给渐变文字用（浅色底上要用深一点的渐变，否则 `-webkit-text-fill-color: transparent` 会看不见）。
 
+### 5.3 邮件：和 KJ云支付（8004）共用一套
+
+本站发信不单独维护账号，直接复用 8004 已经配好的那个邮箱（`1679760715@qq.com`）。
+**在 8004 后台改完邮箱后，跑一次同步脚本即可**，不用两处各填一遍：
+
+```bash
+# 服务器上，项目根目录执行（会把 8004 的 smtp_* 写进本站 settings）
+docker cp /root/Pay_Hub/data/pay_hub.db cloud-hub:/tmp/pay_copy.db
+docker cp tools/sync_smtp.py cloud-hub:/tmp/sync_smtp.py
+docker exec -e CLOUD_ROOT=/app \
+  -e CLOUD_DB=/app/data/cloud_hub.db -e PAY_DB=/tmp/pay_copy.db \
+  cloud-hub python /tmp/sync_smtp.py --dry-run     # 先看会写什么
+docker exec -e CLOUD_ROOT=/app \
+  -e CLOUD_DB=/app/data/cloud_hub.db -e PAY_DB=/tmp/pay_copy.db \
+  cloud-hub python /tmp/sync_smtp.py --test        # 写入并发一封测试信
+docker exec -u 0 cloud-hub rm -f /tmp/pay_copy.db /tmp/sync_smtp.py
+```
+
+脚本干的事：只读打开 Pay_Hub 库取 `smtp_host / smtp_port / smtp_ssl / smtp_user / smtp_pass`，
+写进本站同名设置（`smtp_ssl` 的 `ssl` / `starttls` 会归一化成 `1` / `0`），
+`--test` 会真的发一封信到发信账号自己，收到就说明通了。
+
+也可以在后台「系统设置 → 邮件与找回密码」手工填，字段含义见上面的配置项全表。
+`SMTP 密码/授权码` 保存后页面不回显，留空保存表示不修改。
+
 ---
 
 ## 六、改动指引（你大概率要动的几处）

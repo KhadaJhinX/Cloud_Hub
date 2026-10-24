@@ -1717,8 +1717,8 @@ def settings_page(ctx):
         field('使用 SSL', 'smtp_ssl', settings.get('smtp_ssl') or '1', options=FLAG_OPTIONS,
               hint='465 端口用 SSL；587 一般关闭 SSL 走 STARTTLS'),
         field('SMTP 账号', 'smtp_user', settings.get('smtp_user') or '', placeholder='you@qq.com'),
-        field('SMTP 密码/授权码', 'smtp_pass', settings.get('smtp_pass') or '', type='password',
-              hint='留空表示不修改'),
+        field('SMTP 密码/授权码', 'smtp_pass', '', type='password',
+              hint='已设置时留空表示不修改' if (settings.get('smtp_pass') or '') else 'QQ 邮箱要填「授权码」，不是登录密码'),
         field('发件人地址', 'smtp_from', settings.get('smtp_from') or '', placeholder='留空则用 SMTP 账号'),
         field('重置链接有效期（分钟）', 'reset_expire_minutes', settings.get('reset_expire_minutes') or '30',
               type='number', hint='5 ~ 1440'),
@@ -1748,7 +1748,9 @@ def settings_page(ctx):
   <section class="panel">
     <div class="panel-head"><h3>邮件与找回密码</h3><span class="muted small">SMTP 可选，不配也能用</span></div>
     <div class="form-grid">{mail_block}</div>
-    <p class="muted small">未配置 SMTP 时，用户提交的找回申请会进入「密码重置」页，由管理员把链接发给用户。</p>
+    <p class="muted small">本站与「KJ云支付（8004）」共用同一个发信邮箱：在 8004 后台改完后，到服务器执行
+      <span class="mono">python3 tools/sync_smtp.py</span> 即可同步过来，不用两处各填一遍。
+      未配置 SMTP 时，用户提交的找回申请会进入「密码重置」页，由管理员把链接发给用户。</p>
   </section>
   <section class="panel">
     <div class="panel-head"><h3>业务参数</h3></div>
