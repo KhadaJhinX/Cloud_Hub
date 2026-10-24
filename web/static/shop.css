@@ -994,3 +994,41 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .invite-box code { text-align: center; font-size: 17px; }
   .nav-menu { min-width: 190px; }
 }
+
+/* ---------------------------------------------------------------- 首页公告条 */
+.notice-bar {
+  display: flex; align-items: center; gap: 14px;
+  padding: 12px 18px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: #ffffff; box-shadow: var(--shadow-sm);
+}
+.notice-tag {
+  flex: 0 0 auto; padding: 3px 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 700; letter-spacing: .02em;
+  color: var(--brand); background: rgba(37, 99, 235, .10);
+}
+.notice-body { display: flex; flex: 1 1 auto; min-width: 0; gap: 22px; }
+.notice-body .news-item { flex: 1 1 0; min-width: 0; padding: 0; gap: 9px; }
+.notice-body .news-item:hover { background: transparent; color: var(--brand); }
+.notice-body .news-title { min-width: 0; }
+.notice-more {
+  flex: 0 0 auto; font-size: 13px; font-weight: 600;
+  color: var(--text-2); white-space: nowrap;
+}
+.notice-more:hover { color: var(--brand); }
+
+/* ---------------------------------------------------------------- 侧栏联系方式 */
+.help-list { display: flex; flex-direction: column; gap: 9px; margin: 16px 0 18px; }
+.help-list > div {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 14px;
+  padding-bottom: 9px; border-bottom: 1px dashed var(--line-soft);
+  font-size: 13.5px;
+}
+.help-list > div:last-child { padding-bottom: 0; border-bottom: 0; }
+.help-list > div > span:first-child { color: var(--text-2); }
+.help-list > div > span:last-child { font-weight: 600; color: var(--text); }
+
+@media (max-width: 760px) {
+  .notice-bar { flex-wrap: wrap; gap: 8px 12px; }
+  .notice-body { flex: 1 1 100%; flex-direction: column; gap: 7px; }
+  .notice-more { margin-left: auto; }
+}

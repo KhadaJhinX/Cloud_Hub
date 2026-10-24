@@ -99,6 +99,15 @@ def home(ctx):
         f'<span class="news-title">{core.esc(a["title"])}</span></a>'
         for a in announcements) or '<p class="muted">暂无公告</p>'
 
+    qq = (ctx["settings"].get("contact_qq") or "").strip()
+    email = (ctx["settings"].get("contact_email") or "").strip()
+    help_rows = ""
+    if qq:
+        help_rows += '<div><span>客服 QQ</span><span>%s</span></div>' % core.esc(qq)
+    if email:
+        help_rows += '<div><span>邮箱</span><span>%s</span></div>' % core.esc(email)
+    help_rows += '<div><span>工单响应</span><span>平均 10 分钟</span></div>'
+
     body = f"""
 <section class="hero">
   <div class="hero-glow"></div>
@@ -120,6 +129,14 @@ def home(ctx):
 </section>
 
 <section class="section">
+  <div class="notice-bar">
+    <span class="notice-tag">站点公告</span>
+    <div class="notice-body">{news}</div>
+    <a class="notice-more" href="/announcements">全部公告 →</a>
+  </div>
+</section>
+
+<section class="section">
   <div class="section-head"><h2>热门云服务器</h2><a class="link-more" href="/products">查看全部 →</a></div>
   <div class="product-grid">{''.join(cards) or empty_state('还没有上架套餐', '请先到后台添加产品与套餐')}</div>
 </section>
@@ -135,10 +152,9 @@ def home(ctx):
     </div>
   </div>
   <aside class="panel news-panel">
-    <div class="panel-head"><h3>最新公告</h3><a href="/announcements">全部</a></div>
-    <div class="news-list">{news}</div>
-    <div class="panel-head" style="margin-top:18px"><h3>需要帮助？</h3></div>
+    <div class="panel-head"><h3>需要帮助？</h3></div>
     <p class="muted">不知道选哪个配置？把用途和预算告诉客服，我们给你选型建议。</p>
+    <div class="help-list">{help_rows}</div>
     <a class="btn btn-ghost btn-block" href="/user/tickets">提交工单</a>
   </aside>
 </section>

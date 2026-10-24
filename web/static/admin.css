@@ -274,6 +274,8 @@ select.input { appearance: none; padding-right: 28px;
   gap: 4px 16px;
 }
 .form-row { display: flex; gap: 10px; flex-wrap: wrap; align-items: flex-end; }
+/* 按钮行与紧随其后的说明文字之间留白（数据备份页） */
+.panel > .form-row + p { margin-top: 14px; }
 .form-row > .input { flex: 1; min-width: 160px; }
 .checkbox { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--text-dim); margin: 10px 0; }
 .checkbox input { margin-top: 3px; accent-color: var(--primary-2); }
