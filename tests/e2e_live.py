@@ -21,10 +21,31 @@ BASE = "https://127.0.0.1:8006"
 PAY_LOCAL = "https://127.0.0.1:8004"
 
 
+def _data_dir():
+    """定位本站 data 目录。
+
+    优先级：CLOUD_HUB_DATA > 脚本所在仓库的 data/ > /root/Cloud_Hub/data。
+    这样无论在宿主直接跑，还是 `docker run -v /root/Cloud_Hub:/w -w /w` 在容器里跑，
+    都能找到数据库；否则 EPAY_KEY / ADMIN_PASSWORD 会静默取空，测试假失败。
+    """
+    env = os.environ.get("CLOUD_HUB_DATA", "").strip()
+    if env:
+        return env
+    here = os.path.dirname(os.path.abspath(__file__))       # …/Cloud_Hub/tests
+    cand = os.path.join(os.path.dirname(here), "data")      # …/Cloud_Hub/data
+    if os.path.isdir(cand):
+        return cand
+    return "/root/Cloud_Hub/data"
+
+
+DATA_DIR = _data_dir()
+
+
 def _db_value(key, default=""):
     """从本站 settings 表读配置（避免把密钥写进仓库）。"""
     try:
-        conn = sqlite3.connect("file:/root/Cloud_Hub/data/cloud_hub.db?mode=ro", uri=True)
+        path = os.path.join(DATA_DIR, "cloud_hub.db")
+        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
         row = conn.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
         conn.close()
         return row[0] if row else default
@@ -33,19 +54,45 @@ def _db_value(key, default=""):
 
 
 def _admin_password():
+    """读初始管理员密码。
+
+    INITIAL_ADMIN_PASSWORD.txt 是人看的说明文本（含「后台账号/初始密码/请登录后立即修改」），
+    所以要把密码单独抠出来；单行文件也兼容。
+    """
     pwd = os.environ.get("ADMIN_PASSWORD", "")
     if pwd:
         return pwd
     try:
-        with io.open("/root/Cloud_Hub/data/INITIAL_ADMIN_PASSWORD.txt", encoding="utf-8") as fh:
-            return fh.read().strip()
+        with io.open(os.path.join(DATA_DIR, "INITIAL_ADMIN_PASSWORD.txt"), encoding="utf-8") as fh:
+            text = fh.read()
     except Exception:
         return ""
+    for line in text.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        for mark in ("初始密码", "密码"):
+            if line.startswith(mark):
+                tail = line[len(mark):].lstrip(" ：:").strip()
+                if tail:
+                    return tail
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    return lines[0] if len(lines) == 1 else ""
 
 
 EPAY_PID = os.environ.get("EPAY_PID") or _db_value("epay_pid", "1001")
 EPAY_KEY = os.environ.get("EPAY_KEY") or _db_value("epay_key")
+SIGN_STYLE = (_db_value("epay_sign_style", "standard") or "standard").strip().lower()
+if SIGN_STYLE not in ("standard", "legacy"):
+    SIGN_STYLE = "standard"
 ADMIN_PASSWORD = _admin_password()
+
+# 配置自检：这几项取空会让后续用例整片假失败，先明确打出来
+print("配置：DATA_DIR=%s pid=%s key=%s(%d位) 签名风格=%s 管理员密码=%s"
+      % (DATA_DIR, EPAY_PID or "(空)", (EPAY_KEY[:6] + "…") if EPAY_KEY else "(空)",
+         len(EPAY_KEY), SIGN_STYLE, "已取到" if ADMIN_PASSWORD else "(空)"))
+if not EPAY_KEY or not ADMIN_PASSWORD:
+    print("！配置未取到，请用 -e CLOUD_HUB_DATA=/w/data 或 -e EPAY_KEY=… -e ADMIN_PASSWORD=… 运行")
 
 CTX = ssl.create_default_context()
 CTX.check_hostname = False
@@ -189,7 +236,7 @@ payload = {
     "money": "%.2f" % float(plan.get("price_month") or 0),
     "trade_status": "TRADE_SUCCESS",
 }
-payload["sign"] = epay_sign(payload, EPAY_KEY)
+payload["sign"] = epay_sign(payload, EPAY_KEY, style=SIGN_STYLE)
 payload["sign_type"] = "MD5"
 s, h, b = call("POST", "/epay/notify", payload)
 check("回调返回 success", s == 200 and b.strip() == "success", "status=%s body=%r" % (s, b.strip()[:40]))
