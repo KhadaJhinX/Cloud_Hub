@@ -453,7 +453,7 @@ export CLOUD_ADMIN_PASS=你的密码
 python tools/shot.py --admin /admin/settings
 ```
 
-图片落在仓库上一级的 `shots/` 目录。站点地址可用 `CLOUD_BASE` 覆盖。
+图片落在仓库内的 `shots/` 目录（已 gitignore，不会入库）。站点地址可用 `CLOUD_BASE` 覆盖。
 
 ---
 

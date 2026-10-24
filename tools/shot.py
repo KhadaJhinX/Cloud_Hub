@@ -19,7 +19,7 @@
     export CLOUD_ADMIN_LOGIN=你的账号
     export CLOUD_ADMIN_PASS=你的密码
 
-输出到仓库上一级的 shots/ 目录。
+输出到仓库内的 shots/ 目录（已在 .gitignore 里，不会入库）。
 """
 from __future__ import annotations
 
