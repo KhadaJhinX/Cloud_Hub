@@ -328,6 +328,48 @@ cp data/cloud_hub.db data/backups/manual-$(date +%F).db
 
 **维护线程**每 5 分钟做三件事：关超时订单、处理到期实例（到期→暂停，超 7 天→销毁）、每日备份（保留 7 份）。
 
+### 5.1 自测（改完代码先跑一遍）
+
+两套测试都是纯标准库、不装任何依赖，跑完会打印「通过 N 项 / 失败 M 项」。
+
+```bash
+# ① 离线冒烟：自己起一个临时实例（18076 端口）+ 临时数据目录，不动线上库
+python3 tests/smoke_test.py
+
+# ② 线上端到端：打真实域名，走完 注册→下单→易支付→回调→入账→后台核验
+#    需要能读到本站 data/ 里的 settings 与初始密码
+python3 tests/e2e_live.py
+
+#    在服务器上用容器跑（宿主没有 python3.12 时）：
+docker run --rm --network host \
+  -v /root/Cloud_Hub:/w -w /w -e CLOUD_HUB_DATA=/w/data \
+  python:3.12-slim python tests/e2e_live.py
+```
+
+`e2e_live.py` 启动第一行会打印配置自检：
+
+```
+配置：DATA_DIR=/w/data pid=1001 key=72b155…(32位) 签名风格=legacy 管理员密码=已取到
+```
+
+如果看到 `key=(空)` 或 `管理员密码=(空)`，说明 `data/` 没找到，用 `-e CLOUD_HUB_DATA=<路径>` 指过去，
+或直接 `-e EPAY_KEY=… -e ADMIN_PASSWORD=…`。**取空会让后面一片用例假失败**，不是程序坏了。
+
+> 测试会在库里留测试用户和订单。清库前先停容器，避免 WAL 写入冲突：
+> `docker stop cloud-hub` → 删 `e2e%@kj.test` 用户与其订单 → `docker start cloud-hub`。
+
+### 5.2 换主题（深色 ↔ 浅色）
+
+`tools/light_theme.py` 是一键深→浅转换脚本，幂等（检测到已经是浅色就直接跳过）：
+
+```bash
+python3 tools/light_theme.py      # 改 shop.css / admin.css / 错误页内联样式
+docker compose up -d --build      # 重建生效
+```
+
+配色集中在 `web/static/shop.css` 顶部的 `:root`，改那里就能整体换色；
+`--grad-text` 专门给渐变文字用（浅色底上要用深一点的渐变，否则 `-webkit-text-fill-color: transparent` 会看不见）。
+
 ---
 
 ## 六、改动指引（你大概率要动的几处）
@@ -335,7 +377,7 @@ cp data/cloud_hub.db data/backups/manual-$(date +%F).db
 | 想改什么 | 改哪里 |
 |---|---|
 | 首页大标题 / 卖点 | `app/views_shop.py` 的 `home()` |
-| 颜色主题 | `web/static/shop.css` 顶部 `:root` 变量 |
+| 颜色主题 | `web/static/shop.css` 顶部 `:root` 变量（深↔浅用 `tools/light_theme.py`） |
 | 加一个前台页面 | `views_shop.py` 写 handler → `webapp.py` 的 `_register_routes()` 加一行 |
 | 加一种支付方式 | `app/payments.py` 加分支，或直接把 `manual_pay_text` 写成微信收款码流程 |
 | 加一个上游 | 见下节 |
