@@ -416,5 +416,7 @@ def serve(store: Store, host: str, port: int, web_root: str) -> ThreadedHTTPServ
     handler = type("BoundHandler", (CloudHubHandler,), {"store": store, "web_root": web_root,
                                                         "provisioner": provision.Provisioner(store)})
     httpd = ThreadedHTTPServer((host, port), handler)
+    # 把开通器挂到 server 上，run.py 才能取到它并启动后台维护线程
+    httpd.provisioner = handler.provisioner
     handler.provisioner.start()
     return httpd
