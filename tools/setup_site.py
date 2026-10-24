@@ -21,8 +21,9 @@ def hash_password(password, salt=None):
                                  salt.encode("utf-8"), 120000)
     return digest.hex(), salt
 
-CLOUD_DB = "/root/Cloud_Hub/data/cloud_hub.db"
-PAY_DB = "/root/Pay_Hub/data/pay_hub.db"
+# 允许用环境变量覆盖，便于在容器内执行（容器里路径是 /app/...）
+CLOUD_DB = os.environ.get("CLOUD_DB", "/root/Cloud_Hub/data/cloud_hub.db")
+PAY_DB = os.environ.get("PAY_DB", "/root/Pay_Hub/data/pay_hub.db")
 
 SITE = "https://5.180.98.145:8006"
 EPAY_PUB = "https://5.180.98.145:8004"
