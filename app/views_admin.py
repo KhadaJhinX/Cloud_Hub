@@ -1748,8 +1748,9 @@ def settings_page(ctx):
   <section class="panel">
     <div class="panel-head"><h3>邮件与找回密码</h3><span class="muted small">SMTP 可选，不配也能用</span></div>
     <div class="form-grid">{mail_block}</div>
-    <p class="muted small">本站与「KJ云支付（8004）」共用同一个发信邮箱：在 8004 后台改完后，到服务器执行
-      <span class="mono">python3 tools/sync_smtp.py</span> 即可同步过来，不用两处各填一遍。
+    <p class="muted small">本站邮件配置独立保存在本站数据库里，与其他站点互不影响，改这里不会动到 8004。
+      若想沿用「KJ云支付（8004）」那个邮箱，可执行 <span class="mono">python3 tools/sync_smtp.py</span> 一次性导入，
+      导入后仍可在此单独修改（两者从此各管各的）。
       未配置 SMTP 时，用户提交的找回申请会进入「密码重置」页，由管理员把链接发给用户。</p>
   </section>
   <section class="panel">
