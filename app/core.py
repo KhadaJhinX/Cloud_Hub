@@ -53,6 +53,9 @@ def fmt_time(value, fmt: str = "%Y-%m-%d %H:%M") -> str:
     if isinstance(value, (int, float)):
         return datetime.fromtimestamp(int(value), TZ).strftime(fmt)
     text = str(value).strip()
+    if text.isdigit() and len(text) in (10, 13):
+        # 兼容被写成字符串的时间戳（10 位秒 / 13 位毫秒）
+        return datetime.fromtimestamp(int(text[:10]), TZ).strftime(fmt)
     for pattern in ("%Y-%m-%d %H:%M:%S", "%Y-%m-%dT%H:%M:%S", "%Y-%m-%d %H:%M", "%Y-%m-%d"):
         try:
             return datetime.strptime(text[:19], pattern).replace(tzinfo=TZ).strftime(fmt)
