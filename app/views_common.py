@@ -45,6 +45,11 @@ def asset_v(name: str) -> str:
     _ASSET_CACHE[name] = (st.st_mtime, st.st_size, digest)
     return digest
 
+def icon_url() -> str:
+    """品牌图标 URL（带内容指纹，换图标自动破缓存）"""
+    return "/static/favicon.ico?v=" + asset_v("favicon.ico")
+
+
 
 # ---------------------------------------------------------------- 基础工具
 
@@ -145,7 +150,8 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
 <title>{core.esc(title)} · {core.esc(site)}</title>
 <meta name="description" content="{core.esc(desc)}">
 {links}
-<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☁</text></svg>">
+<link rel="icon" type="image/x-icon" href="{icon_url()}">
+<link rel="apple-touch-icon" href="{icon_url()}">
 </head>
 <body class="{body_cls}">
 {nav(ctx, active)}
@@ -173,7 +179,7 @@ def nav(ctx: dict, active: str = "") -> str:
         account = f"""
       <div class="nav-account">
         <a class="nav-user" href="/user">
-          <span class="avatar">{core.esc((user.get('name') or user.get('email') or 'U')[:1].upper())}</span>
+          <span class="avatar"><img src="{icon_url()}" alt=""></span>
           <span class="nav-user-name">{core.esc(user.get('name') or user.get('email'))}</span>
         </a>
         <div class="nav-menu">
@@ -196,7 +202,7 @@ def nav(ctx: dict, active: str = "") -> str:
     return f"""<header class="nav">
   <div class="nav-inner">
     <a class="brand" href="/">
-      <span class="brand-mark">☁</span>
+      <img class="brand-mark" src="{icon_url()}" alt="{core.esc(site)}" width="34" height="34">
       <span class="brand-text"><b>{core.esc(site)}</b><em>{core.esc(settings.get('site_subtitle') or '云服务器')}</em></span>
     </a>
     <nav class="nav-links">
@@ -223,7 +229,7 @@ def footer(ctx: dict) -> str:
     return f"""<footer class="footer">
   <div class="footer-inner">
     <div class="footer-brand">
-      <div class="brand brand-footer"><span class="brand-mark">☁</span><b>{core.esc(site)}</b></div>
+      <div class="brand brand-footer"><img class="brand-mark" src="{icon_url()}" alt="" width="34" height="34"><b>{core.esc(site)}</b></div>
       <p>{core.esc(settings.get('site_footer') or '稳定 · 快速 · 值得信赖')}</p>
     </div>
     <div class="footer-cols">

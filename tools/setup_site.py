@@ -193,6 +193,51 @@ if adm:
 else:
     print("[管理员] 未找到 role=admin 的用户，跳过（首次启动会自动创建）")
 
+# ---------------------------------------------------------------- 公告 ---
+# 只写通用的选购/开通/售后说明，不放具体机型与价格（价格以套餐页为准）。
+ANNOUNCE_TITLE = os.environ.get("ANNOUNCE_TITLE", "选购、开通与售后说明")
+ANNOUNCE_BODY = """1) 机型与价格
+各线路的 CPU / 内存 / 硬盘 / 带宽 / 流量配置与实时价格，请以「云服务器」页面的套餐列表为准，本文不重复列价格。
+
+2) 选购建议
+· 建站、中转、对延迟敏感：优先香港 CN2，免备案、即开即用。
+· 面向国内访客、需要绑定已备案域名：选国内 BGP 高防线路。
+
+3) 开通时效
+已付款订单一般数分钟内自动开通；若上游接口尚未配置，会转入人工开通，通常在 10 分钟内完成。
+超过 30 分钟仍未开通，请提交工单，我们优先处理。
+
+4) 支付方式
+支持支付宝、微信。若支付页面打不开或扫码异常，请直接联系客服，不要重复下单。
+
+5) 自助操作
+重启、重装系统、查看流量等操作可在「我的云主机」中自助完成，无需等待人工。
+
+6) 售后
+其他问题请到「工单支持」提交，7 x 24 小时响应。
+
+7) 提醒
+请勿用于任何违法违规用途；开通后请及时修改默认密码。"""
+_ts = time.strftime("%Y-%m-%d %H:%M:%S")
+_row = cloud.execute("select id from announcements where title=?", (ANNOUNCE_TITLE,)).fetchone()
+if _row:
+    cloud.execute("update announcements set body=?, pinned=1, status='active' where id=?",
+                  (ANNOUNCE_BODY, _row["id"]))
+    print("[公告] 已更新 #%d  %s" % (_row["id"], ANNOUNCE_TITLE))
+else:
+    cloud.execute(
+        "insert into announcements(title, body, pinned, status, created_at) values(?,?,1,'active',?)",
+        (ANNOUNCE_TITLE, ANNOUNCE_BODY, _ts))
+    print("[公告] 已新增  %s" % ANNOUNCE_TITLE)
+cloud.commit()
+
+# ------------------------------------------------------- 管理员余额 ---
+# 管理员自用主机，余额给足（不参与真实扣费）。
+ADMIN_BALANCE_CENTS = int(os.environ.get("ADMIN_BALANCE_CENTS", "99999900"))
+cloud.execute("update users set balance_cents=? where role='admin'", (ADMIN_BALANCE_CENTS,))
+cloud.commit()
+print("[余额] 管理员余额已设为 ¥%.2f" % (ADMIN_BALANCE_CENTS / 100.0))
+
 # ------------------------------------------------------- 回调白名单 ---
 pay = sqlite3.connect(PAY_DB)
 row = pay.execute("select value from settings where key='notify_whitelist'").fetchone()
