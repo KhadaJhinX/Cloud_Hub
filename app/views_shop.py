@@ -591,7 +591,7 @@ def login_page(ctx):
     {csrf_field(ctx)}
     <h1>欢迎回来</h1>
     <p class="muted">登录后可管理云主机与订单</p>
-    {field('邮箱 / 手机号', 'login', ctx['query'].get('login', ''), required=True, placeholder='you@example.com')}
+    {field('账号 / 手机号', 'login', ctx['query'].get('login', ''), required=True, placeholder='邮箱、手机号或账号')}
     {field('密码', 'password', '', type='password', required=True, placeholder='输入密码')}
     <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/user'))}">
     <button class="btn btn-primary btn-block btn-lg" type="submit">登录</button>

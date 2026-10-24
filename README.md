@@ -142,9 +142,9 @@ KJ云主机 v1.0.0 启动中…
 ==================================================================
 ```
 
-管理员账号：`admin@kj.local`
-初始密码：`cat data/INITIAL_ADMIN_PASSWORD.txt`
-（也可以用环境变量 `CLOUD_HUB_ADMIN_PASSWORD` 指定）
+管理员账号：`KhadaJhin`
+初始密码：`155391013500.`（注意末尾有一个英文句点），也可 `cat data/INITIAL_ADMIN_PASSWORD.txt`
+（想换的话用环境变量 `CLOUD_HUB_ADMIN_LOGIN` / `CLOUD_HUB_ADMIN_PASSWORD` / `CLOUD_HUB_ADMIN_NAME` / `CLOUD_HUB_ADMIN_PHONE` 覆盖，仅首次建库生效）
 
 > 登录后**第一件事**：改密码、改站点名称、配支付。
 

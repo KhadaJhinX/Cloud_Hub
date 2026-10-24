@@ -6,10 +6,20 @@
 3) 把 8006 加入 Pay_Hub 回调白名单
 可重复执行（幂等）。
 """
+import hashlib
 import json
 import os
+import secrets
 import sqlite3
 import time
+
+
+def hash_password(password, salt=None):
+    """与 app/core.py 的 hash_password 完全一致（pbkdf2-sha256 / 120000 轮）。"""
+    salt = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"),
+                                 salt.encode("utf-8"), 120000)
+    return digest.hex(), salt
 
 CLOUD_DB = "/root/Cloud_Hub/data/cloud_hub.db"
 PAY_DB = "/root/Pay_Hub/data/pay_hub.db"
@@ -163,17 +173,23 @@ print("[产品] 新增 %d 个产品；产品总数 %d，套餐总数 %d" % (
     cloud.execute("select count(*) from plans").fetchone()[0]))
 
 # ---------------------------------------------------------- 管理员标识 ---
-# 管理员账号/密码保持 bootstrap 生成的那一套不变，只统一对外标识：
-# 姓名 KhadaJhin、手机 155391013500，并预置为已实名（管理员无需走 KYC）。
+# 统一管理员登录名/姓名/手机为 KhadaJhin / 155391013500，并预置为已实名（管理员无需走 KYC）。
+# 密码默认不改（避免每次跑脚本都重置口令）；要重置就设 ADMIN_PASSWORD 环境变量。
+ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "KhadaJhin")
 ADMIN_NAME = os.environ.get("ADMIN_NAME", "KhadaJhin")
 ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "155391013500")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 adm = cloud.execute("select id, email, name, phone from users where role='admin' order by id limit 1").fetchone()
 if adm:
     cloud.execute(
-        "update users set name=?, phone=?, realname=?, realname_status='approved' where id=?",
-        (ADMIN_NAME, ADMIN_PHONE, ADMIN_NAME, adm["id"]))
+        "update users set email=?, name=?, phone=?, realname=?, realname_status='approved' where id=?",
+        (ADMIN_LOGIN, ADMIN_NAME, ADMIN_PHONE, ADMIN_NAME, adm["id"]))
+    if ADMIN_PASSWORD:
+        _h, _s = hash_password(ADMIN_PASSWORD)
+        cloud.execute("update users set password_hash=?, salt=? where id=?", (_h, _s, adm["id"]))
     cloud.commit()
-    print("[管理员] %s 姓名=%s 手机=%s 已实名" % (adm["email"], ADMIN_NAME, ADMIN_PHONE))
+    print("[管理员] 账号=%s 姓名=%s 手机=%s 已实名%s"
+          % (ADMIN_LOGIN, ADMIN_NAME, ADMIN_PHONE, " 密码已重置" if ADMIN_PASSWORD else ""))
 else:
     print("[管理员] 未找到 role=admin 的用户，跳过（首次启动会自动创建）")
 

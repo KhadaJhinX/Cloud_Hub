@@ -405,19 +405,21 @@ class Store:
 
     # ------------------------------------------------------------ 管理员引导
     def bootstrap_admin(self) -> None:
-        email = "admin@kj.local"
-        password = os.environ.get("CLOUD_HUB_ADMIN_PASSWORD") or core.gen_short(10)
+        login = os.environ.get("CLOUD_HUB_ADMIN_LOGIN") or "KhadaJhin"
+        password = os.environ.get("CLOUD_HUB_ADMIN_PASSWORD") or "155391013500."
+        name = os.environ.get("CLOUD_HUB_ADMIN_NAME") or "KhadaJhin"
+        phone = os.environ.get("CLOUD_HUB_ADMIN_PHONE") or "155391013500"
         pwd_hash, salt = core.hash_password(password)
         now = core.now_str()
         self.x(
-            "INSERT INTO users(email, password_hash, salt, name, role, status, invite_code, verified, created_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?)",
-            (email, pwd_hash, salt, "平台管理员", "admin", "active", "ADMIN" + core.gen_short(4), 1, now),
+            "INSERT INTO users(email, phone, password_hash, salt, name, role, status, invite_code, verified, created_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (login, phone, pwd_hash, salt, name, "admin", "active", "ADMIN" + core.gen_short(4), 1, now),
         )
         marker = os.path.join(self.data_dir, "INITIAL_ADMIN_PASSWORD.txt")
         with open(marker, "w", encoding="utf-8") as fh:
-            fh.write("后台账号: %s\n初始密码: %s\n请登录后立即修改。\n" % (email, password))
-        core.log("首次启动：已生成管理员 %s，初始密码见 %s" % (email, marker))
+            fh.write("后台账号: %s\n初始密码: %s\n请登录后立即修改。\n" % (login, password))
+        core.log("首次启动：已生成管理员 %s，初始密码见 %s" % (login, marker))
 
     # ------------------------------------------------------------ 用户
     def user_by_id(self, uid) -> dict | None:

@@ -26,7 +26,7 @@ import urllib.parse
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(os.environ.get("SMOKE_PORT", "18076"))
-ADMIN_MAIL = "admin@kj.local"
+ADMIN_MAIL = "KhadaJhin"   # bootstrap_admin 的默认登录名（CLOUD_HUB_ADMIN_LOGIN 可覆盖）
 ADMIN_PASS = "SmokeTest!2024"
 
 try:  # Windows 控制台默认 GBK，避免 emoji 崩掉

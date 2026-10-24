@@ -85,7 +85,25 @@ EPAY_KEY = os.environ.get("EPAY_KEY") or _db_value("epay_key")
 SIGN_STYLE = (_db_value("epay_sign_style", "standard") or "standard").strip().lower()
 if SIGN_STYLE not in ("standard", "legacy"):
     SIGN_STYLE = "standard"
+def _admin_login():
+    """管理员登录名：优先 env ADMIN_LOGIN，其次读库里 role=admin 的 email/phone。"""
+    login = os.environ.get("ADMIN_LOGIN", "")
+    if login:
+        return login
+    try:
+        path = os.path.join(DATA_DIR, "cloud_hub.db")
+        conn = sqlite3.connect("file:%s?mode=ro" % path, uri=True)
+        row = conn.execute(
+            "SELECT email, phone FROM users WHERE role='admin' ORDER BY id LIMIT 1").fetchone()
+        conn.close()
+        if row:
+            return (row[0] or row[1] or "KhadaJhin")
+    except Exception:
+        pass
+    return "KhadaJhin"
+
 ADMIN_PASSWORD = _admin_password()
+ADMIN_LOGIN = _admin_login()
 
 # 配置自检：这几项取空会让后续用例整片假失败，先明确打出来
 print("配置：DATA_DIR=%s pid=%s key=%s(%d位) 签名风格=%s 管理员密码=%s"
@@ -277,7 +295,7 @@ s, h, b = call("GET", "/admin")
 check("未登录访问后台被拦截", s in (302, 401, 403), "status=%s" % s)
 s, h, b = call("GET", "/admin/login")
 token = csrf_of(b)
-s, h, b = call("POST", "/admin/login", {"login": "admin@kj.local", "password": ADMIN_PASSWORD, "_csrf": token})
+s, h, b = call("POST", "/admin/login", {"login": ADMIN_LOGIN, "password": ADMIN_PASSWORD, "_csrf": token})
 check("管理员登录成功", s == 302, "status=%s loc=%s" % (s, h.get("Location", "")))
 s, h, b = call("GET", "/admin/orders")
 check("后台订单列表 200", s == 200, "status=%s" % s)
