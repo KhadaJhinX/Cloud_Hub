@@ -214,9 +214,56 @@ def main() -> int:
         s, _h, b = c.get("/user")
         check("重新登录成功", s == 200, "status=%s" % s)
 
-        print("\n\033[36m▶ 3. 商品与下单\033[0m")
+        print("\n\033[36m▶ 3. 实名认证（KYC）\033[0m")
         plan_id = seed_catalog(db_path)
         check("写入测试产品与套餐（plan_id=%d）" % plan_id, plan_id > 0)
+        s, _h, b = c.get("/user/verify")
+        check("GET /user/verify → 200", s == 200 and "实名认证" in b, "status=%s" % s)
+        s, h, b = c.post("/order/new", {"plan_id": str(plan_id), "months": "1",
+                                        "os_name": "Ubuntu 22.04", "hostname": "smoke-block"})
+        loc = h.get("location", [""])[0]
+        check("未实名下单被拦截 → 302 跳 /user/verify",
+              s == 302 and "/user/verify" in loc, "status=%s loc=%s" % (s, loc))
+        s, _h, b = c.post("/user/verify", {"real_name": "张三", "id_type": "idcard",
+                                          "id_no": "1101011990030785", "phone": ""})
+        check("非法身份证号被拒（重定向回认证页）", s == 302, "status=%s" % s)
+        s, _h, b = c.post("/user/verify", {"real_name": "张三", "id_type": "idcard",
+                                          "id_no": "110101199003078515", "phone": "13800138000"})
+        check("提交实名资料 → 302", s == 302, "status=%s body=%s" % (s, b[:200]))
+        con = sqlite3.connect(db_path, timeout=10)
+        vrow = con.execute("SELECT id,status,real_name,id_no FROM verifications"
+                           " WHERE real_name='张三' ORDER BY id DESC").fetchone()
+        urow = con.execute("SELECT realname,realname_status FROM users WHERE email=?",
+                           (login,)).fetchone()
+        con.close()
+        check("实名申请已入库且为 pending", vrow is not None and vrow[1] == "pending", "row=%s" % (vrow,))
+        check("用户实名状态置为 pending", urow is not None and urow[1] == "pending", "row=%s" % (urow,))
+        s, _h, b = c.get("/user/verify")
+        check("认证页显示审核中", s == 200 and "审核中" in b, "status=%s" % s)
+        admin = Client(PORT)
+        admin.get("/admin/login")
+        s, _h, b = admin.post("/admin/login", {"login": ADMIN_MAIL, "password": ADMIN_PASS})
+        check("管理员登录（审核用） → 302", s == 302 and bool(admin.cookies.get("asid")),
+              "status=%s" % s)
+        s, _h, b = admin.get("/admin/verifications")
+        check("后台实名审核列表 → 200", s == 200 and "张三" in b, "status=%s" % s)
+        if vrow:
+            s, _h, b = admin.get("/admin/verifications/%d" % vrow[0])
+            check("后台实名详情 → 200 且证件号完整显示",
+                  s == 200 and "110101199003078515" in b, "status=%s" % s)
+            s, _h, b = admin.post("/admin/verifications/%d/approve" % vrow[0], {})
+            check("后台通过实名审核 → 302", s == 302, "status=%s body=%s" % (s, b[:200]))
+        con = sqlite3.connect(db_path, timeout=10)
+        urow = con.execute("SELECT realname,realname_status FROM users WHERE email=?",
+                           (login,)).fetchone()
+        con.close()
+        check("审核通过后用户 realname_status=approved",
+              urow is not None and urow[1] == "approved", "row=%s" % (urow,))
+        s, _h, b = c.get("/user/verify")
+        check("认证页显示已认证与脱敏证件号",
+              s == 200 and "已认证" in b and "110101199003078515" not in b, "status=%s" % s)
+
+        print("\n\033[36m▶ 4. 商品与下单\033[0m")
         s, _h, b = c.get("/products")
         check("前台列表出现新套餐", s == 200 and "1核1G 入门型" in b, "status=%s" % s)
         s, _h, b = c.get("/p/smoke-hk")
@@ -231,7 +278,7 @@ def main() -> int:
         s, _h, b = c.get("/pay/" + order_no)
         check("收银台 → 200（订单 %s）" % order_no, s == 200 and "收银台" in b, "status=%s" % s)
 
-        print("\n\033[36m▶ 4. 余额支付 → 开通\033[0m")
+        print("\n\033[36m▶ 5. 余额支付 → 开通\033[0m")
         top_up(db_path, login, 5000)
         s, _h, b = c.post("/pay/" + order_no, {"method": "balance"})
         check("POST 余额支付 → 302", s == 302, "status=%s body=%s" % (s, b[:300]))
@@ -248,7 +295,7 @@ def main() -> int:
         s, _h, b = c.get("/user/orders")
         check("我的订单页含该订单", s == 200 and order_no in b, "status=%s" % s)
 
-        print("\n\033[36m▶ 5. 工单\033[0m")
+        print("\n\033[36m▶ 6. 工单\033[0m")
         s, _h, b = c.post("/user/tickets", {"subject": "冒烟测试工单",
                                             "category": "技术", "body": "这是一条测试工单内容"})
         check("提交工单 → 302", s == 302, "status=%s" % s)
@@ -260,12 +307,12 @@ def main() -> int:
             s, _h, b = c.get("/user/tickets/%d" % trow[0])
             check("工单详情页 → 200", s == 200 and "冒烟测试工单" in b, "status=%s" % s)
 
-        print("\n\033[36m▶ 6. CSRF 防护\033[0m")
+        print("\n\033[36m▶ 7. CSRF 防护\033[0m")
         s, _h, b = c.req("POST", "/user/tickets",
                          {"subject": "x", "body": "y", "_csrf": "wrong-token"})
         check("错误 CSRF token → 400", s == 400, "status=%s" % s)
 
-        print("\n\033[36m▶ 7. 后台\033[0m")
+        print("\n\033[36m▶ 8. 后台\033[0m")
         c2 = Client(PORT)
         s, _h, b = c2.get("/admin")
         check("未登录访问 /admin → 302 到登录页", s == 302 and "/admin/login" in
@@ -279,6 +326,7 @@ def main() -> int:
                  ("/admin/users", "用户"), ("/admin/products", "产品"),
                  ("/admin/plans", "套餐"), ("/admin/nodes", "节点"),
                  ("/admin/coupons", "优惠"), ("/admin/tickets", "工单"),
+                 ("/admin/verifications", "实名"),
                  ("/admin/announcements", "公告"), ("/admin/settings", "设置"),
                  ("/admin/logs", "日志"), ("/admin/backup", "备份")]
         for path, _needle in pages:
@@ -288,6 +336,12 @@ def main() -> int:
                 check("后台 %s 无异常堆栈" % path, False, "页面含错误")
         s, _h, b = c2.get("/admin/orders/" + order_no)
         check("后台订单详情 → 200", s == 200, "status=%s" % s)
+        con = sqlite3.connect(db_path, timeout=10)
+        uid = con.execute("SELECT id FROM users WHERE email=?", (login,)).fetchone()[0]
+        con.close()
+        s, _h, b = c2.get("/admin/users/%d" % uid)
+        check("后台用户详情含实名面板", s == 200 and "已认证" in b and "查看实名资料" in b,
+              "status=%s" % s)
         s, _h, b = c2.post("/admin/settings", {
             "site_name": "冒烟云", "site_url": "https://127.0.0.1:%d" % PORT,
             "register_enabled": "1", "auto_provision": "1",
@@ -299,17 +353,21 @@ def main() -> int:
         s, _h, b = c2.get("/api/plans")
         check("/api/plans 返回 JSON", s == 200 and b.strip().startswith(("{", "[")), b[:120])
 
-        print("\n\033[36m▶ 8. 日志与数据\033[0m")
+        print("\n\033[36m▶ 9. 日志与数据\033[0m")
         log.flush()
         logtext = open(log_path, encoding="utf-8", errors="replace").read()
         check("服务日志无 Traceback", "Traceback" not in logtext,
               logtext[logtext.find("Traceback"):][:500] if "Traceback" in logtext else "")
         con = sqlite3.connect(db_path, timeout=10)
         tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        user_cols = {r[1] for r in con.execute("PRAGMA table_info(users)")}
         con.close()
         need = {"settings", "users", "orders", "services", "plans", "products", "tickets",
-                "ticket_messages", "coupons", "nodes", "announcements", "audit_logs", "balance_logs"}
+                "ticket_messages", "coupons", "nodes", "announcements", "audit_logs", "balance_logs",
+                "verifications"}
         check("数据表齐全（缺 %s）" % (need - tables), need <= tables, str(need - tables))
+        check("users 表已迁移实名列（缺 %s）" % ({"realname", "realname_status"} - user_cols),
+              {"realname", "realname_status"} <= user_cols, str(user_cols))
         check("无 500 响应", " -> 500 " not in logtext)
 
     except Exception:  # noqa: BLE001

@@ -246,6 +246,24 @@ CREATE TABLE IF NOT EXISTS balance_logs (
     created_at  TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_balance_user ON balance_logs(user_id);
+
+CREATE TABLE IF NOT EXISTS verifications (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id      INTEGER NOT NULL,
+    real_name    TEXT NOT NULL,
+    id_type      TEXT NOT NULL DEFAULT 'idcard',
+    id_no        TEXT NOT NULL,
+    id_front     TEXT DEFAULT '',
+    id_back      TEXT DEFAULT '',
+    phone        TEXT DEFAULT '',
+    status       TEXT NOT NULL DEFAULT 'pending',
+    note         TEXT DEFAULT '',
+    reviewer_id  INTEGER,
+    submitted_at TEXT NOT NULL,
+    reviewed_at  TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_verify_user ON verifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_verify_status ON verifications(status);
 """
 
 DEFAULT_SETTINGS = {
@@ -272,6 +290,10 @@ DEFAULT_SETTINGS = {
     "auto_provision": "1",
     "default_node_id": "0",
     "ticket_enabled": "1",
+    "require_realname": "1",
+    "realname_auto_approve": "0",
+    "realname_notice": "根据《网络安全法》与主机实名制要求，购买云服务器前需完成实名认证。审核通常在 1 个工作日内完成。",
+    "realname_required_types": "idcard,passport,hkmo,taiwan",
     "tos": "1. 禁止用于任何违法违规用途。\n2. 服务开通后 24 小时内可申请退款（未违反使用条款）。\n3. 请自行做好数据备份，本平台不承担数据丢失责任。",
 }
 
@@ -332,10 +354,29 @@ class Store:
     def init_db(self) -> None:
         with self._write_lock:
             self.conn.executescript(SCHEMA)
+        self._migrate()
         for key, value in DEFAULT_SETTINGS.items():
             self.x("INSERT OR IGNORE INTO settings(key, value) VALUES(?, ?)", (key, value))
         if not self.scalar("SELECT COUNT(*) FROM users WHERE role='admin'"):
             self.bootstrap_admin()
+
+    def _migrate(self) -> None:
+        """幂等迁移：老库里 users 表已存在，CREATE TABLE IF NOT EXISTS 不会补列，这里手动补。"""
+        existing = {row["name"] for row in self.q("PRAGMA table_info(users)")}
+        additions = [
+            ("realname", "TEXT NOT NULL DEFAULT ''"),
+            ("realname_status", "TEXT NOT NULL DEFAULT 'none'"),
+        ]
+        for name, ddl in additions:
+            if name in existing:
+                continue
+            try:
+                self.x("ALTER TABLE users ADD COLUMN %s %s" % (name, ddl))
+                core.log("数据库迁移：users 表新增列 %s" % name)
+            except sqlite3.OperationalError as exc:
+                # 多进程同时启动时另一个进程可能已经加过这一列，重复列错误可以忽略
+                if "duplicate column" not in str(exc).lower():
+                    raise
 
     # ------------------------------------------------------------ 设置
     def settings(self) -> dict:
@@ -417,7 +458,8 @@ class Store:
     def user_update(self, uid: int, **fields) -> None:
         if not fields:
             return
-        allowed = {"name", "email", "phone", "status", "role", "verified", "last_login_at", "last_ip"}
+        allowed = {"name", "email", "phone", "status", "role", "verified", "last_login_at", "last_ip",
+                   "realname", "realname_status"}
         sets, params = [], []
         for key, value in fields.items():
             if key in allowed:
@@ -455,6 +497,97 @@ class Store:
 
     def users_count(self) -> int:
         return core.safe_int(self.scalar("SELECT COUNT(*) FROM users WHERE role='user'"))
+
+    # ------------------------------------------------------------ 实名认证
+    def verify_of_user(self, user_id) -> dict | None:
+        """该用户最近一次实名申请。"""
+        return self.q1("SELECT * FROM verifications WHERE user_id=? ORDER BY id DESC LIMIT 1", (user_id,))
+
+    def verify_by_id(self, vid) -> dict | None:
+        return self.q1(
+            "SELECT v.*, u.email, u.phone AS user_phone, u.name AS user_name"
+            " FROM verifications v LEFT JOIN users u ON u.id=v.user_id WHERE v.id=?",
+            (vid,),
+        )
+
+    def verify_submit(self, user_id: int, real_name: str, id_type: str, id_no: str,
+                      phone: str = "", id_front: str = "", id_back: str = "") -> int:
+        """新建一条待审核申请；同一用户旧的 pending 记录会被标记为已驳回。"""
+        now = core.now_str()
+        with self._write_lock:
+            self.conn.execute(
+                "UPDATE verifications SET status='rejected', note=?, reviewed_at=?"
+                " WHERE user_id=? AND status='pending'",
+                ("重复提交，已被新申请覆盖", now, user_id),
+            )
+            cur = self.conn.execute(
+                "INSERT INTO verifications(user_id, real_name, id_type, id_no, id_front, id_back,"
+                " phone, status, submitted_at) VALUES(?,?,?,?,?,?,?,?,?)",
+                (user_id, real_name, id_type, id_no, id_front, id_back, phone, "pending", now),
+            )
+            vid = cur.lastrowid
+        self.user_update(user_id, realname=real_name, realname_status="pending")
+        return vid
+
+    def verify_approve(self, vid, reviewer_id, note: str = "") -> bool:
+        row = self.q1("SELECT * FROM verifications WHERE id=?", (vid,))
+        if not row:
+            return False
+        self.x(
+            "UPDATE verifications SET status='approved', note=?, reviewer_id=?, reviewed_at=? WHERE id=?",
+            (note or "", reviewer_id, core.now_str(), vid),
+        )
+        self.user_update(row["user_id"], realname=row["real_name"], realname_status="approved")
+        return True
+
+    def verify_reject(self, vid, reviewer_id, note: str) -> bool:
+        row = self.q1("SELECT * FROM verifications WHERE id=?", (vid,))
+        if not row:
+            return False
+        self.x(
+            "UPDATE verifications SET status='rejected', note=?, reviewer_id=?, reviewed_at=? WHERE id=?",
+            (note or "", reviewer_id, core.now_str(), vid),
+        )
+        self.user_update(row["user_id"], realname_status="rejected")
+        return True
+
+    def verifications(self, status: str = "", keyword: str = "", limit: int = 20, offset: int = 0) -> list[dict]:
+        sql = ("SELECT v.*, u.email, u.name AS user_name, u.realname_status"
+               " FROM verifications v LEFT JOIN users u ON u.id=v.user_id WHERE 1=1")
+        params = []
+        if status:
+            sql += " AND v.status=?"
+            params.append(status)
+        if keyword:
+            like = "%%%s%%" % keyword
+            sql += " AND (v.real_name LIKE ? OR v.id_no LIKE ? OR u.email LIKE ? OR u.name LIKE ?)"
+            params.extend([like, like, like, like])
+        sql += " ORDER BY v.id DESC LIMIT ? OFFSET ?"
+        params.extend([limit, offset])
+        return self.q(sql, tuple(params))
+
+    def verifications_count(self, status: str = "", keyword: str = "") -> int:
+        sql = "SELECT COUNT(*) FROM verifications v LEFT JOIN users u ON u.id=v.user_id WHERE 1=1"
+        params = []
+        if status:
+            sql += " AND v.status=?"
+            params.append(status)
+        if keyword:
+            like = "%%%s%%" % keyword
+            sql += " AND (v.real_name LIKE ? OR v.id_no LIKE ? OR u.email LIKE ? OR u.name LIKE ?)"
+            params.extend([like, like, like, like])
+        return core.safe_int(self.scalar(sql, tuple(params)))
+
+    def verify_pending_count(self) -> int:
+        return core.safe_int(self.scalar("SELECT COUNT(*) FROM verifications WHERE status='pending'"))
+
+    def realname_ok(self, user) -> bool:
+        """当前用户是否满足下单的实名要求（设置关闭时一律放行）。"""
+        if not self.get_bool("require_realname"):
+            return True
+        if not user:
+            return False
+        return (user.get("realname_status") or "none") == "approved"
 
     # ------------------------------------------------------------ 会话
     def session_create(self, uid: int, scope: str = "web", ip: str = "", ua: str = "") -> str:

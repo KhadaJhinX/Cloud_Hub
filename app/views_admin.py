@@ -15,8 +15,8 @@ import urllib.parse
 
 from . import core
 from .drivers import driver_choices, get_driver
-from .views_common import (csrf_field, empty_state, field, money, redirect, redirect_with, render,
-                           stat_card, status_pill, table)
+from .views_common import (csrf_field, empty_state, field, money, realname_pill, redirect, redirect_with,
+                           render, stat_card, status_pill, table)
 
 PER_PAGE = 20
 SESSION_MAX_AGE = 2592000
@@ -28,6 +28,7 @@ NAV_ITEMS = [
     ("/admin/orders", "订单", "orders"),
     ("/admin/services", "云主机", "services"),
     ("/admin/users", "用户", "users"),
+    ("/admin/verifications", "实名审核", "verifications"),
     ("/admin/products", "产品", "products"),
     ("/admin/plans", "套餐", "plans"),
     ("/admin/nodes", "节点 / 上游", "nodes"),
@@ -44,6 +45,7 @@ ORDER_STATUS = [("", "全部"), ("pending", "待支付"), ("paid", "已支付"),
 SERVICE_STATUS = [("", "全部"), ("provisioning", "开通中"), ("active", "运行中"),
                   ("suspended", "已暂停"), ("failed", "失败"), ("terminated", "已销毁")]
 TICKET_STATUS = [("", "全部"), ("open", "待处理"), ("replied", "已回复"), ("closed", "已关闭")]
+VERIFY_STATUS = [("", "全部"), ("pending", "待审核"), ("approved", "已通过"), ("rejected", "已驳回")]
 USER_STATUS = [("active", "正常"), ("disabled", "禁用")]
 USER_ROLE = [("user", "普通用户"), ("admin", "管理员")]
 FLAG_OPTIONS = [("1", "开启"), ("0", "关闭")]
@@ -210,6 +212,7 @@ def dashboard(ctx):
                   "在售产品 %d" % stats.get("products", 0)),
         stat_card("待开通", str(paid_waiting + provisioning), "已付款未交付", "warn"),
         stat_card("待处理工单", str(stats.get("tickets_open", 0)), "需要客服跟进", "warn"),
+        stat_card("待审核实名", str(store.verify_pending_count()), "等待人工核验", "warn"),
         stat_card("7 天内到期", str(svc_stats.get("expiring", 0)), "请提醒用户续费", "warn"),
     ])
 
@@ -718,11 +721,12 @@ def users_page(ctx):
         role = "管理员" if user.get("role") == "admin" else "用户"
         rows.append(
             "<td><a href='/admin/users/%d'><b>%s</b></a><div class='muted small'>#%d · %s</div></td>"
-            "<td>%s</td><td>%s</td><td>¥%s</td><td>%d</td><td>%s</td><td>%s</td>"
+            "<td>%s</td><td>%s</td><td>¥%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td>"
             % (core.safe_int(user["id"]), core.esc(user.get("name") or user.get("email") or "用户"),
                core.safe_int(user["id"]), role,
                core.esc(user.get("email") or "-"), core.esc(user.get("phone") or "-"),
                money(user.get("balance_cents")), core.safe_int(user.get("service_count")),
+               realname_pill(user.get("realname_status")),
                status_pill("active" if user.get("status") == "active" else "closed"),
                core.fmt_time(user.get("created_at"), "%Y-%m-%d")))
     body = f"""<div class="page-head"><h1>用户管理</h1><p class="muted">共 {total} 个账号</p></div>
@@ -734,7 +738,7 @@ def users_page(ctx):
   </form>
 </section>
 <section class="panel">
-  {table(['用户', '邮箱', '手机', '余额', '云主机', '状态', '注册时间'], rows, '没有符合条件的用户')}
+  {table(['用户', '邮箱', '手机', '余额', '云主机', '实名', '状态', '注册时间'], rows, '没有符合条件的用户')}
   {_pager(total, page, '/admin/users', {'q': keyword})}
 </section>"""
     return _page(ctx, "用户管理", body, "users")
@@ -774,6 +778,14 @@ def user_detail(ctx):
 
     status_value = user.get("status") or "active"
     role_value = user.get("role") or "user"
+    verify = store.verify_of_user(uid) or {}
+    realname_rows = _device_rows([
+        ("实名状态", realname_pill(user.get("realname_status"))),
+        ("真实姓名", core.esc(core.mask_name(verify.get("real_name") or user.get("realname") or ""))),
+        ("证件号码", '<span class="mono">%s</span>' % core.esc(core.mask_id(verify.get("id_no")))),
+        ("最近提交", core.fmt_time(verify.get("submitted_at")) if verify.get("submitted_at") else "-"),
+    ])
+    verify_link = "/admin/verifications?q=" + urllib.parse.quote(user.get("email") or user.get("phone") or "")
     status_options = "".join('<option value="%s"%s>%s</option>'
                              % (value, " selected" if value == status_value else "", label)
                              for value, label in USER_STATUS)
@@ -788,6 +800,10 @@ def user_detail(ctx):
   {stat_card('订单', str(len(orders)), '最近 20 笔')}
   {stat_card('邀请码', core.esc(user.get('invite_code') or '-'), '邀请返利凭证')}
 </div>
+<section class="panel">
+  <div class="panel-head"><h3>实名认证</h3><a class="btn btn-sm" href="{verify_link}">查看实名资料</a></div>
+  {realname_rows}
+</section>
 <section class="panel">
   <div class="panel-head"><h3>资料与状态</h3><a href="/admin/users">返回列表</a></div>
   <form method="post" action="/admin/users/{uid}/status" class="form-grid">
@@ -879,6 +895,136 @@ def user_password_reset(ctx):
     store.session_cleanup()
     store.audit(ctx["user"]["id"], "user_reset_password", str(uid), "", ctx["ip"])
     return redirect_with(store, "/admin/users/%d" % uid, "ok", "密码已重置，请通知用户")
+
+
+# ---------------------------------------------------------------- 实名审核
+
+def verifications_page(ctx):
+    store = ctx["store"]
+    query = ctx["query"]
+    keyword = (query.get("q") or "").strip()
+    status = _mode_of(query, "status", VERIFY_STATUS, "")
+    page = _page_no(ctx)
+    total = store.verifications_count(status=status, keyword=keyword)
+    records = store.verifications(status=status, keyword=keyword, limit=PER_PAGE,
+                                  offset=(page - 1) * PER_PAGE)
+    rows = []
+    for item in records:
+        rows.append(
+            "<td><a href='/admin/users/%d'><b>%s</b></a><div class='muted small'>#%d</div></td>"
+            "<td>%s</td><td>%s</td><td class='mono'>%s</td><td>%s</td><td>%s</td>"
+            "<td><a class='btn btn-sm' href='/admin/verifications/%d'>查看</a></td>"
+            % (core.safe_int(item["user_id"]),
+               core.esc(item.get("user_name") or item.get("email") or "用户"),
+               core.safe_int(item["user_id"]), core.esc(item.get("real_name") or "-"),
+               core.esc(core.id_type_label(item.get("id_type"))),
+               core.esc(core.mask_id(item.get("id_no"))),
+               realname_pill("approved" if item.get("status") == "approved"
+                             else ("rejected" if item.get("status") == "rejected" else "pending")),
+               core.fmt_time(item.get("submitted_at")), core.safe_int(item["id"])))
+    status_options = "".join(
+        '<option value="%s"%s>%s</option>' % (core.esc(value), " selected" if value == status else "", label)
+        for value, label in VERIFY_STATUS)
+    pending = store.verify_pending_count()
+    body = f"""<div class="page-head"><h1>实名审核</h1>
+<p class="muted">共 {total} 条申请 · 待审核 {pending} 条</p></div>
+<section class="panel">
+  <form method="get" action="/admin/verifications" class="filter-row">
+    <input class="input" type="text" name="q" value="{core.esc(keyword)}" placeholder="姓名 / 证件号 / 用户邮箱">
+    <select class="input" name="status">{status_options}</select>
+    <button class="btn btn-primary" type="submit">筛选</button>
+    <a class="btn btn-ghost" href="/admin/verifications">重置</a>
+  </form>
+</section>
+<section class="panel">
+  {table(['用户', '真实姓名', '证件类型', '证件号码', '状态', '提交时间', '操作'], rows, '没有符合条件的实名申请')}
+  {_pager(total, page, '/admin/verifications', {'q': keyword, 'status': status})}
+</section>"""
+    return _page(ctx, "实名审核", body, "verifications")
+
+
+def verification_detail(ctx):
+    store = ctx["store"]
+    vid = core.safe_int(ctx["params"]["vid"])
+    item = store.verify_by_id(vid)
+    if not item:
+        return _error(ctx, "实名申请不存在", "申请 #%d 没有找到。" % vid)
+    reviewer = store.user_by_id(item.get("reviewer_id")) if item.get("reviewer_id") else None
+    if item.get("status") == "approved":
+        status_html = realname_pill("approved")
+    elif item.get("status") == "rejected":
+        status_html = realname_pill("rejected")
+    else:
+        status_html = realname_pill("pending")
+    rows = _device_rows([
+        ("用户", "<a href='/admin/users/%d'>%s</a>" % (core.safe_int(item["user_id"]),
+                                                     core.esc(item.get("email") or item.get("user_name") or "-"))),
+        ("真实姓名", core.esc(item.get("real_name") or "-")),
+        ("证件类型", core.esc(core.id_type_label(item.get("id_type")))),
+        ("证件号码", '<span class="mono">%s</span>' % core.esc(item.get("id_no") or "-")),
+        ("手机号", core.esc(item.get("phone") or "-")),
+        ("状态", status_html),
+        ("提交时间", core.fmt_time(item.get("submitted_at"))),
+        ("审核时间", core.fmt_time(item.get("reviewed_at")) if item.get("reviewed_at") else "-"),
+        ("审核人", core.esc((reviewer or {}).get("name") or (reviewer or {}).get("email") or "系统")),
+        ("备注", core.esc(item.get("note") or "-")),
+    ])
+    if item.get("status") == "pending":
+        action = f"""<section class="panel">
+  <h3>审核操作</h3>
+  <form method="post" action="/admin/verifications/{vid}/approve" class="btn-row">
+    {csrf_field(ctx)}
+    <button class="btn btn-primary" type="submit" onclick="return confirm('确认该用户实名资料无误？')">通过审核</button>
+  </form>
+  <form method="post" action="/admin/verifications/{vid}/reject" class="form-grid">
+    {csrf_field(ctx)}
+    {field('驳回原因', 'note', '', type='textarea', required=True, rows=3, placeholder='例如：证件照片模糊、姓名与证件不一致')}
+    <div class="btn-row"><button class="btn btn-danger" type="submit">驳回申请</button></div>
+  </form>
+</section>"""
+    else:
+        action = '<div class="alert alert-ok">该申请已处理完毕，如需变更请让用户重新提交。</div>'
+    body = f"""<div class="page-head"><h1>实名申请 #{vid}</h1>
+<div class="btn-row"><a class="btn btn-ghost btn-sm" href="/admin/verifications">返回列表</a></div></div>
+<section class="panel">
+  <div class="panel-head"><h3>申请资料</h3>{status_html}</div>
+  {rows}
+</section>
+{action}"""
+    return _page(ctx, "实名申请 #%d" % vid, body, "verifications")
+
+
+def verification_approve(ctx):
+    store = ctx["store"]
+    vid = core.safe_int(ctx["params"]["vid"])
+    item = store.verify_by_id(vid)
+    if not item:
+        return redirect_with(store, "/admin/verifications", "danger", "申请不存在")
+    if item.get("status") != "pending":
+        return redirect_with(store, "/admin/verifications/%d" % vid, "warn", "该申请已处理过")
+    note = (ctx["form"].get("note") or "").strip()
+    store.verify_approve(vid, ctx["user"]["id"], note)
+    store.audit(ctx["user"]["id"], "verify_approve", str(vid),
+                "%s / %s" % (item.get("real_name") or "-", core.mask_id(item.get("id_no"))), ctx["ip"])
+    return redirect_with(store, "/admin/verifications/%d" % vid, "ok", "已通过实名审核")
+
+
+def verification_reject(ctx):
+    store = ctx["store"]
+    vid = core.safe_int(ctx["params"]["vid"])
+    item = store.verify_by_id(vid)
+    if not item:
+        return redirect_with(store, "/admin/verifications", "danger", "申请不存在")
+    if item.get("status") != "pending":
+        return redirect_with(store, "/admin/verifications/%d" % vid, "warn", "该申请已处理过")
+    note = (ctx["form"].get("note") or "").strip()
+    if not note:
+        return redirect_with(store, "/admin/verifications/%d" % vid, "danger", "请填写驳回原因")
+    store.verify_reject(vid, ctx["user"]["id"], note)
+    store.audit(ctx["user"]["id"], "verify_reject", str(vid),
+                "%s / %s" % (item.get("real_name") or "-", note), ctx["ip"])
+    return redirect_with(store, "/admin/verifications/%d" % vid, "ok", "已驳回该申请")
+
 
 
 # ---------------------------------------------------------------- 产品

@@ -9,8 +9,8 @@ from __future__ import annotations
 import urllib.parse
 
 from . import core
-from .views_common import (breadcrumb, csrf_field, empty_state, field, money, pill, redirect,
-                           redirect_with, render, stat_card, status_pill, table)
+from .views_common import (breadcrumb, csrf_field, empty_state, field, money, pill, realname_pill,
+                           redirect, redirect_with, render, stat_card, status_pill, table)
 
 OS_CHOICES = ["Ubuntu 22.04", "Ubuntu 24.04", "Debian 12", "Debian 11", "CentOS 7.9",
               "AlmaLinux 9", "Rocky 9", "Windows Server 2022"]
@@ -228,6 +228,8 @@ def product_detail(ctx):
 
 def checkout(ctx):
     store = ctx["store"]
+    if not store.realname_ok(ctx["user"]):
+        return redirect_with(store, "/user/verify", "warn", "购买云服务器前请先完成实名认证")
     plan_id = core.safe_int(ctx["query"].get("plan"))
     plan = store.plan_by_id(plan_id)
     if not plan or plan["status"] != "active":
@@ -296,6 +298,8 @@ def checkout_submit(ctx):
     store = ctx["store"]
     user = ctx["user"]
     form = ctx["form"]
+    if not store.realname_ok(user):
+        return redirect_with(store, "/user/verify", "warn", "购买云服务器前请先完成实名认证")
     plan = store.plan_by_id(core.safe_int(form.get("plan_id")))
     if not plan or plan["status"] != "active":
         return redirect_with(store, "/products", "danger", "套餐不存在或已下架")
@@ -683,6 +687,7 @@ def logout(ctx):
 def _user_nav(active: str) -> str:
     items = [("/user", "概览", "home"), ("/user/services", "我的云主机", "services"),
              ("/user/orders", "订单", "orders"), ("/user/balance", "余额", "balance"),
+             ("/user/verify", "实名认证", "verify"),
              ("/user/tickets", "工单", "tickets"), ("/user/invite", "邀请", "invite")]
     links = "".join('<a class="side-link%s" href="%s">%s</a>' % (" is-active" if k == active else "", h, l)
                     for h, l, k in items)
@@ -696,6 +701,8 @@ def user_home(ctx):
     orders = store.orders_of_user(user["id"], 5)
     tickets = store.tickets_of_user(user["id"])
     expire_soon = [s for s in services if s["status"] == "active" and core.days_left(s["expire_at"]) <= 7]
+    need_verify = not store.realname_ok(user)
+    realname_status = user.get("realname_status") or "none"
     cards = "".join(f"""
       <a class="svc-card" href="/user/services/{s['id']}">
         <div class="svc-top"><b>{core.esc(s['name'])}</b>{status_pill(s['status'])}</div>
@@ -716,6 +723,8 @@ def user_home(ctx):
       {stat_card('待处理工单', str(len([t for t in tickets if t['status'] != 'closed'])), '技术支持')}
     </div>
     {f'<div class="alert alert-warn">你有 {len(expire_soon)} 台云主机 7 天内到期，请及时续费。</div>' if expire_soon else ''}
+    {f'''<div class="alert alert-warn">你还没有完成实名认证（当前状态：{realname_status}），按主机实名制要求无法下单购买。
+      <a class="btn btn-sm btn-primary" href="/user/verify">去认证</a></div>''' if need_verify else ''}
     <section class="panel">
       <div class="panel-head"><h3>我的云主机</h3><a href="/user/services">管理全部 →</a></div>
       <div class="svc-grid">{cards or empty_state('还没有云主机', '选购一台开始使用', '<a class="btn btn-primary" href="/products">去选购</a>')}</div>
@@ -985,3 +994,96 @@ def user_invite(ctx):
 <section class="panel"><h3>已邀请 {len(invited)} 人</h3>{table(['用户', '注册时间', '奖励'], rows, '还没有邀请记录')}</section>
 </div></div>"""
     return _ok(ctx, "邀请返利", body, wide=True)
+
+
+# ---------------------------------------------------------------- 实名认证
+
+def _id_type_options(store) -> list:
+    """按设置 realname_required_types 生成证件类型下拉项。"""
+    raw = store.get("realname_required_types") or "idcard"
+    options = []
+    for item in str(raw).split(","):
+        key = item.strip().lower()
+        if key and key in core.ID_TYPE_LABELS:
+            options.append((key, core.ID_TYPE_LABELS[key]))
+    return options or [("idcard", core.ID_TYPE_LABELS["idcard"])]
+
+
+def user_verify(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    record = store.verify_of_user(user["id"]) or {}
+    status = user.get("realname_status") or "none"
+    notice = store.get("realname_notice") or ""
+    id_types = _id_type_options(store)
+    blocks = []
+    if notice:
+        blocks.append('<div class="alert alert-warn">%s</div>' % core.esc(notice))
+    if status == "approved":
+        real_name = record.get("real_name") or user.get("realname") or ""
+        blocks.append(f"""<section class="panel">
+  <div class="panel-head"><h3>认证信息</h3>{realname_pill(status)}</div>
+  <div class="kv-grid">
+    <div><span>真实姓名</span><b>{core.esc(core.mask_name(real_name))}</b></div>
+    <div><span>证件类型</span><b>{core.esc(core.id_type_label(record.get('id_type')))}</b></div>
+    <div><span>证件号码</span><b class="mono">{core.esc(core.mask_id(record.get('id_no')))}</b></div>
+    <div><span>认证时间</span><b>{core.fmt_time(record.get('reviewed_at') or record.get('submitted_at'))}</b></div>
+  </div>
+  <p class="muted small">实名信息已通过审核。如需变更认证资料，请提交工单联系客服。</p>
+</section>""")
+    else:
+        if status == "pending":
+            blocks.append('<div class="alert alert-warn">实名资料已提交，正在等待人工审核（通常 1 个工作日内完成）。'
+                          '如需修改可以重新提交，旧申请会被新申请覆盖。</div>')
+        elif status == "rejected":
+            note = (record.get("note") or "").strip()
+            blocks.append('<div class="alert alert-danger">上次提交未通过审核%s，请核对后重新提交。</div>'
+                          % (("：" + core.esc(note)) if note else ""))
+        blocks.append(f"""<section class="panel">
+  <div class="panel-head"><h3>提交实名资料</h3><span class="muted small">资料仅用于实名核验，通过后即可下单</span></div>
+  <form method="post" action="/user/verify" class="form-grid">
+    {csrf_field(ctx)}
+    {field('真实姓名', 'real_name', record.get('real_name') or user.get('realname') or '', required=True, placeholder='与证件一致的姓名')}
+    {field('证件类型', 'id_type', record.get('id_type') or id_types[0][0], options=id_types)}
+    {field('证件号码', 'id_no', '', required=True, placeholder='身份证 18 位，末位可为 X')}
+    {field('手机号（选填）', 'phone', user.get('phone') or '', placeholder='便于审核时联系')}
+    <div class="btn-row"><button class="btn btn-primary" type="submit">提交审核</button></div>
+  </form>
+</section>""")
+    body = f"""<div class="dash">{_user_nav('verify')}<div class="dash-main">
+<div class="page-head"><h1>实名认证</h1><p class="muted">当前状态：{realname_pill(status)}</p></div>
+{''.join(blocks)}
+</div></div>"""
+    return _ok(ctx, "实名认证", body, wide=True)
+
+
+def user_verify_submit(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    form = ctx["form"]
+    real_name = (form.get("real_name") or "").strip()
+    id_type = (form.get("id_type") or "").strip().lower()
+    id_no = (form.get("id_no") or "").strip()
+    phone = (form.get("phone") or "").strip()
+    allowed = [key for key, _label in _id_type_options(store)]
+    if id_type not in allowed:
+        return redirect_with(store, "/user/verify", "danger", "请选择有效的证件类型")
+    ok, msg = core.check_realname(real_name)
+    if not ok:
+        return redirect_with(store, "/user/verify", "danger", msg)
+    if id_type == "idcard":
+        ok, msg = core.check_idcard(id_no)
+    else:
+        ok, msg = core.check_id_document(id_no)
+    if not ok:
+        return redirect_with(store, "/user/verify", "danger", msg)
+    if phone and not core.is_phone(phone):
+        return redirect_with(store, "/user/verify", "danger", "手机号格式不正确")
+    vid = store.verify_submit(user["id"], real_name, id_type, id_no, phone)
+    store.audit(user["id"], "verify_submit", str(vid),
+                "%s / %s" % (real_name, core.mask_id(id_no)), ctx["ip"])
+    if store.get_bool("realname_auto_approve"):
+        store.verify_approve(vid, 0, "系统自动通过（已开启免审核）")
+        store.audit(user["id"], "verify_approve", str(vid), "auto", ctx["ip"])
+        return redirect_with(store, "/user/verify", "ok", "实名认证已通过，现在可以下单了")
+    return redirect_with(store, "/user/verify", "ok", "实名资料已提交，请等待审核")

@@ -182,6 +182,27 @@ plan = plans[0]
 plan_id = plan.get("id")
 check("套餐含价格与库存", bool(plan.get("price_month")), "price=%s" % plan.get("price_month"))
 
+print("\u2500\u2500 2.5 实名认证（KYC，下单前置条件）")
+s, h, b = call("GET", "/user/verify")
+check("实名认证页可访问", s == 200, "status=%s" % s)
+token = csrf_of(b)
+s, h, b = call("POST", "/user/verify", {
+    "real_name": "张三", "id_type": "idcard", "id_no": "110101199003078515",
+    "phone": "13800000000", "_csrf": token})
+check("提交实名资料", s == 302, "status=%s loc=%s" % (s, h.get("Location", "")))
+# 后台审核通过：e2e 走真实 HTTP 会依赖后台会话顺序，这里直接落库（等价于管理员点了「通过」）
+_vdb = os.path.join(_data_dir(), "cloud_hub.db")
+if os.path.exists(_vdb):
+    _vc = sqlite3.connect(_vdb)
+    _vc.execute("update verifications set status='approved', reviewed_at=?, "
+                "note='e2e 自动审核' where user_id=(select id from users where email=?)",
+                (int(time.time()), email))
+    _vc.execute("update users set realname='张三', realname_status='approved' where email=?", (email,))
+    _vc.commit()
+    _vc.close()
+s, h, b = call("GET", "/user/verify")
+check("实名状态显示已认证", s == 200 and ("已认证" in b), "status=%s" % s)
+
 print("\u2500\u2500 3. 下单（1 个月）")
 s, h, b = call("GET", "/order/new?plan=%s&months=1" % plan_id)
 check("确认订单页 200", s == 200, "status=%s" % s)

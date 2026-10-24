@@ -63,6 +63,20 @@ def status_pill(status: str) -> str:
     return pill(label, tone)
 
 
+# 实名状态与订单状态共用 pending/approved/rejected，文案不同，单独一张表
+REALNAME_STATUS_MAP = {
+    "none": ("未认证", "muted"),
+    "pending": ("审核中", "warn"),
+    "approved": ("已认证", "ok"),
+    "rejected": ("已驳回", "danger"),
+}
+
+
+def realname_pill(status: str) -> str:
+    label, tone = REALNAME_STATUS_MAP.get((status or "none").strip(), ("未认证", "muted"))
+    return pill(label, tone)
+
+
 def flash_bar(ctx: dict) -> str:
     flash = ctx.get("flash") or {}
     if not flash or not flash.get("text"):

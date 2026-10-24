@@ -162,6 +162,21 @@ print("[产品] 新增 %d 个产品；产品总数 %d，套餐总数 %d" % (
     cloud.execute("select count(*) from products").fetchone()[0],
     cloud.execute("select count(*) from plans").fetchone()[0]))
 
+# ---------------------------------------------------------- 管理员标识 ---
+# 管理员账号/密码保持 bootstrap 生成的那一套不变，只统一对外标识：
+# 姓名 KhadaJhin、手机 155391013500，并预置为已实名（管理员无需走 KYC）。
+ADMIN_NAME = os.environ.get("ADMIN_NAME", "KhadaJhin")
+ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "155391013500")
+adm = cloud.execute("select id, email, name, phone from users where role='admin' order by id limit 1").fetchone()
+if adm:
+    cloud.execute(
+        "update users set name=?, phone=?, realname=?, realname_status='approved' where id=?",
+        (ADMIN_NAME, ADMIN_PHONE, ADMIN_NAME, adm["id"]))
+    cloud.commit()
+    print("[管理员] %s 姓名=%s 手机=%s 已实名" % (adm["email"], ADMIN_NAME, ADMIN_PHONE))
+else:
+    print("[管理员] 未找到 role=admin 的用户，跳过（首次启动会自动创建）")
+
 # ------------------------------------------------------- 回调白名单 ---
 pay = sqlite3.connect(PAY_DB)
 row = pay.execute("select value from settings where key='notify_whitelist'").fetchone()

@@ -277,6 +277,98 @@ def truncate(text: str, n: int = 80) -> str:
     return text if len(text) <= n else text[: n - 1] + "…"
 
 
+# ---------------------------------------------------------------- 实名认证
+
+ID_WEIGHTS = (7, 9, 10, 5, 8, 4, 2, 1, 6, 3, 7, 9, 10, 5, 8, 4, 2)
+ID_CHECKSUM = "10X98765432"
+ID_TYPE_LABELS = {
+    "idcard": "身份证",
+    "passport": "护照",
+    "hkmo": "港澳通行证",
+    "taiwan": "台湾通行证",
+}
+
+
+def check_realname(name: str) -> tuple[bool, str]:
+    """真实姓名：2~30 字，允许中文 / 英文字母 / 空格 / 间隔号 · / 点。"""
+    name = (name or "").strip()
+    if not name:
+        return False, "请填写真实姓名"
+    if len(name) < 2:
+        return False, "姓名至少 2 个字"
+    if len(name) > 30:
+        return False, "姓名过长"
+    if not re.match(r"^[\u4e00-\u9fa5a-zA-Z·.\s]+$", name):
+        return False, "姓名只能包含中文、英文字母、空格或 ·"
+    if not re.search(r"[\u4e00-\u9fa5a-zA-Z]", name):
+        return False, "姓名格式不正确"
+    return True, ""
+
+
+def check_idcard(no: str) -> tuple[bool, str]:
+    """身份证号：18 位按 GB 11643-1999 校验位，15 位只校格式与生日。"""
+    no = (no or "").strip().upper()
+    if not no:
+        return False, "请填写证件号码"
+    if re.match(r"^\d{15}$", no):
+        try:
+            datetime.strptime("19" + no[6:12], "%Y%m%d")
+        except ValueError:
+            return False, "身份证号中的出生日期无效"
+        return True, ""
+    if not re.match(r"^\d{17}[\dX]$", no):
+        return False, "身份证号应为 18 位（末位可为 X）"
+    try:
+        birthday = datetime.strptime(no[6:14], "%Y%m%d")
+    except ValueError:
+        return False, "身份证号中的出生日期无效"
+    if birthday.date() > datetime.now(TZ).date():
+        return False, "出生日期不能晚于今天"
+    if birthday.year < 1900:
+        return False, "出生年份无效"
+    total = sum(int(no[i]) * ID_WEIGHTS[i] for i in range(17))
+    if ID_CHECKSUM[total % 11] != no[17]:
+        return False, "身份证号校验位不正确，请核对"
+    return True, ""
+
+
+def check_id_document(no: str) -> tuple[bool, str]:
+    """非身份证类证件（护照 / 港澳台通行证）：只做基本格式校验。"""
+    no = (no or "").strip()
+    if not no:
+        return False, "请填写证件号码"
+    if len(no) < 4 or len(no) > 32:
+        return False, "证件号码长度应为 4~32 位"
+    if not re.match(r"^[A-Za-z0-9\-]+$", no):
+        return False, "证件号码只能包含字母、数字和连字符"
+    return True, ""
+
+
+def id_type_label(value: str) -> str:
+    value = (value or "").strip()
+    return ID_TYPE_LABELS.get(value, value or "-")
+
+
+def mask_id(no: str) -> str:
+    """证件号脱敏：长度 ≥ 8 时保留前 4 后 4，中间用 * 填满。"""
+    no = (no or "").strip()
+    if not no:
+        return "-"
+    if len(no) >= 8:
+        return "%s%s%s" % (no[:4], "*" * (len(no) - 8), no[-4:])
+    return "*" * len(no)
+
+
+def mask_name(name: str) -> str:
+    """姓名脱敏：保留首字，其余替换为 *。"""
+    name = (name or "").strip()
+    if not name:
+        return "-"
+    if len(name) == 1:
+        return name
+    return name[0] + "*" * (len(name) - 1)
+
+
 # ---------------------------------------------------------------- JSON
 
 def load_json(value, default=None):
