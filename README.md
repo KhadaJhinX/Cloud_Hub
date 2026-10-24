@@ -144,9 +144,22 @@ KJ云主机 v1.0.0 启动中…
 ==================================================================
 ```
 
-管理员账号：`KhadaJhin`
-初始密码：`155391013500.`（注意末尾有一个英文句点），也可 `cat data/INITIAL_ADMIN_PASSWORD.txt`
-（想换的话用环境变量 `CLOUD_HUB_ADMIN_LOGIN` / `CLOUD_HUB_ADMIN_PASSWORD` / `CLOUD_HUB_ADMIN_NAME` / `CLOUD_HUB_ADMIN_PHONE` 覆盖，仅首次建库生效）
+管理员账号与初始密码：首次启动时自动生成，写在 `data/INITIAL_ADMIN_PASSWORD.txt`（权限 600）：
+
+```bash
+cat data/INITIAL_ADMIN_PASSWORD.txt
+```
+
+**本仓库是公开的，密码不要写进 README / 代码 / issue。**
+想指定账号口令就用环境变量（仅首次建库生效，之后改库）：
+
+```bash
+CLOUD_HUB_ADMIN_LOGIN=你的账号 \
+CLOUD_HUB_ADMIN_PASSWORD='你的口令' \
+CLOUD_HUB_ADMIN_NAME=你的名字 \
+CLOUD_HUB_ADMIN_PHONE=你的手机号 \
+docker compose up -d --build
+```
 
 > 登录后**第一件事**：改密码、改站点名称、配支付。
 
@@ -417,6 +430,30 @@ docker exec -u 0 cloud-hub rm -f /tmp/pay_copy.db /tmp/sync_smtp.py
 
 `SMTP 密码/授权码` 保存后页面不回显，留空保存表示不修改。
 所以从 8004 导入过一次之后，即使 8004 以后改了邮箱，本站也不会自己跟着变，需要再跑一次脚本。
+
+### 5.4 改完界面想看一眼（本地截图，服务器不装浏览器）
+
+服务器是 2 核 1.8G，**不要在上面装 Playwright / Puppeteer / Chromium**：
+光浏览器内核就要 400MB 磁盘，每开一个实例再吃几百 MB 内存，比整个站还重。
+截图这件事在你自己电脑上做就行，脚本已经写好：
+
+```bash
+# 本机一次性准备
+pip install playwright          # 用系统 Chrome，不需要 playwright install chromium
+
+# 截图（默认截首页 / 产品页 / 登录页）
+python tools/shot.py
+python tools/shot.py /products /help          # 指定路径
+python tools/shot.py --mobile /               # 手机视口 390x844
+python tools/shot.py --full /                 # 整页
+
+# 截后台页要先给账号（别写进代码，仓库是公开的）
+export CLOUD_ADMIN_LOGIN=你的账号
+export CLOUD_ADMIN_PASS=你的密码
+python tools/shot.py --admin /admin/settings
+```
+
+图片落在仓库上一级的 `shots/` 目录。站点地址可用 `CLOUD_BASE` 覆盖。
 
 ---
 

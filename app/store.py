@@ -428,10 +428,12 @@ class Store:
 
     # ------------------------------------------------------------ 管理员引导
     def bootstrap_admin(self) -> None:
-        login = os.environ.get("CLOUD_HUB_ADMIN_LOGIN") or "KhadaJhin"
-        password = os.environ.get("CLOUD_HUB_ADMIN_PASSWORD") or "155391013500."
-        name = os.environ.get("CLOUD_HUB_ADMIN_NAME") or "KhadaJhin"
-        phone = os.environ.get("CLOUD_HUB_ADMIN_PHONE") or "155391013500"
+        # 本仓库是公开的，管理员口令/手机号一律不写死在代码里：
+        # 用环境变量指定，没指定就随机生成并落到 data/INITIAL_ADMIN_PASSWORD.txt。
+        login = os.environ.get("CLOUD_HUB_ADMIN_LOGIN") or "admin"
+        password = os.environ.get("CLOUD_HUB_ADMIN_PASSWORD") or core.gen_token(12)
+        name = os.environ.get("CLOUD_HUB_ADMIN_NAME") or "站点管理员"
+        phone = os.environ.get("CLOUD_HUB_ADMIN_PHONE") or ""
         pwd_hash, salt = core.hash_password(password)
         now = core.now_str()
         self.x(

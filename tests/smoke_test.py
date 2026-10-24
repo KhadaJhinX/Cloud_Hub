@@ -26,7 +26,7 @@ import urllib.parse
 
 BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(os.environ.get("SMOKE_PORT", "18076"))
-ADMIN_MAIL = "KhadaJhin"   # bootstrap_admin 的默认登录名（CLOUD_HUB_ADMIN_LOGIN 可覆盖）
+ADMIN_MAIL = "KhadaJhin"   # 由 CLOUD_HUB_ADMIN_LOGIN 指定（代码里不再写死任何账号）
 ADMIN_PASS = "SmokeTest!2024"
 
 try:  # Windows 控制台默认 GBK，避免 emoji 崩掉
@@ -157,6 +157,7 @@ def main() -> int:
     env = dict(os.environ)
     env.update({"PORT": str(PORT), "HOST": "127.0.0.1", "DATA_DIR": data_dir,
                 "WEB_ROOT": os.path.join(BASE, "web"),
+                "CLOUD_HUB_ADMIN_LOGIN": ADMIN_MAIL,
                 "CLOUD_HUB_ADMIN_PASSWORD": ADMIN_PASS,
                 "MAINTENANCE_INTERVAL": "3600", "PYTHONUNBUFFERED": "1"})
     log_path = os.path.join(tmp, "server.log")

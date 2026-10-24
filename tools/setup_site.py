@@ -174,11 +174,13 @@ print("[产品] 新增 %d 个产品；产品总数 %d，套餐总数 %d" % (
     cloud.execute("select count(*) from plans").fetchone()[0]))
 
 # ---------------------------------------------------------- 管理员标识 ---
-# 统一管理员登录名/姓名/手机为 KhadaJhin / 155391013500，并预置为已实名（管理员无需走 KYC）。
+# 统一管理员登录名/姓名/手机，并预置为已实名（管理员无需走 KYC）。
+# 本仓库是公开的，默认值用中性占位；你自己的账号用环境变量传：
+#   ADMIN_LOGIN=xxx ADMIN_NAME=xxx ADMIN_PHONE=xxx python3 tools/setup_site.py
 # 密码默认不改（避免每次跑脚本都重置口令）；要重置就设 ADMIN_PASSWORD 环境变量。
-ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "KhadaJhin")
-ADMIN_NAME = os.environ.get("ADMIN_NAME", "KhadaJhin")
-ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "155391013500")
+ADMIN_LOGIN = os.environ.get("ADMIN_LOGIN", "admin")
+ADMIN_NAME = os.environ.get("ADMIN_NAME", "站点管理员")
+ADMIN_PHONE = os.environ.get("ADMIN_PHONE", "")
 ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
 adm = cloud.execute("select id, email, name, phone from users where role='admin' order by id limit 1").fetchone()
 if adm:
