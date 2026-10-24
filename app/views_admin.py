@@ -143,12 +143,12 @@ def login_page(ctx):
 <section class="panel">
   <form method="post" action="/admin/login" class="form-grid">
     {csrf_field(ctx)}
-    {field('管理员账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='KhadaJhin', hint='账号、邮箱或手机号')}
+    {field('管理员账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='请输入管理员账号', hint='账号、邮箱或手机号')}
     {field('密码', 'password', '', type='password', required=True, placeholder='后台密码')}
     <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/admin'))}">
     <button class="btn btn-primary btn-block" type="submit">进入后台</button>
   </form>
-  <p class="muted small">首次启动的初始密码见 data/INITIAL_ADMIN_PASSWORD.txt。</p>
+  <p class="muted small">忘记密码请联系站点负责人在服务器上重置。</p>
 </section>"""
     code, headers, doc = render(ctx, "管理员登录", body, wide=False, css="shop,admin")
     return code, headers, doc
