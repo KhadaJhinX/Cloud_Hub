@@ -82,18 +82,22 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
     subtitle = settings.get("site_subtitle") or ""
     desc = description or settings.get("site_keywords") or subtitle
     user = ctx.get("user") or {}
+    # css 支持逗号分隔的多份样式表，按顺序引入（后者覆盖前者）
+    sheets = [s.strip() for s in str(css).split(",") if s.strip()] or ["shop"]
+    links = "\n".join('<link rel="stylesheet" href="/static/%s.css?v=1">' % core.esc(s) for s in sheets)
+    body_cls = " ".join("theme-%s" % core.esc(s) for s in sheets)
     doc = f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b1120">
+<meta name="theme-color" content="#f6f8fc">
 <title>{core.esc(title)} · {core.esc(site)}</title>
 <meta name="description" content="{core.esc(desc)}">
-<link rel="stylesheet" href="/static/{core.esc(css)}.css?v=1">
+{links}
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>☁</text></svg>">
 </head>
-<body class="theme-{core.esc(css)}">
+<body class="{body_cls}">
 {nav(ctx, active)}
 <main class="page{' page-wide' if wide else ''}">
 {flash_bar(ctx)}

@@ -3,8 +3,18 @@
 set -eu
 cd /root/Cloud_Hub
 
-echo "== 1. 语法自检 =="
-python3 -m py_compile app/core.py app/payments.py app/webapp.py && echo "py_compile OK"
+echo "== 1. 语法自检（用容器内 python3.12；宿主 python3.6 会误报） =="
+FILES="app/core.py app/payments.py app/webapp.py app/views_shop.py \
+app/views_admin.py app/views_common.py app/store.py app/provision.py \
+app/drivers/base.py app/drivers/builtin.py app/drivers/integrations.py \
+app/drivers/clouds.py run.py"
+set +e
+docker run --rm -v /root/Cloud_Hub:/w -w /w python:3.12-alpine \
+     python -m py_compile $FILES 2>&1 | tail -6
+RC=${PIPESTATUS[0]}
+set -e
+if [ "$RC" -ne 0 ]; then echo "py_compile 失败（rc=$RC），中止"; exit 1; fi
+echo "py_compile OK"
 
 echo "== 2. 重建镜像 =="
 if docker compose version >/dev/null 2>&1; then DC="docker compose"; else DC="docker-compose"; fi

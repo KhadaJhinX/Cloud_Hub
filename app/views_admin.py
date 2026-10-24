@@ -62,7 +62,7 @@ def _admin_nav(active: str) -> str:
 
 def _page(ctx, title: str, body: str, active: str = "", *, status: int = 200):
     code, headers, doc = render(ctx, title, '<div class="dash">%s<div class="dash-main">%s</div></div>'
-                                % (_admin_nav(active), body), active=active, wide=True, css="admin")
+                                % (_admin_nav(active), body), active=active, wide=True, css="shop,admin")
     return status, headers, doc
 
 
@@ -148,7 +148,7 @@ def login_page(ctx):
   </form>
   <p class="muted small">首次启动的初始密码见 data/INITIAL_ADMIN_PASSWORD.txt。</p>
 </section>"""
-    code, headers, doc = render(ctx, "管理员登录", body, wide=False, css="admin")
+    code, headers, doc = render(ctx, "管理员登录", body, wide=False, css="shop,admin")
     return code, headers, doc
 
 

@@ -94,7 +94,7 @@ PRODUCTS = [
             "免备案即开即用，支持 Windows / Linux 一键重装，独立 IPv4，"
             "不限流量套餐可选。适合外贸建站、跨境加速、游戏联机与开发测试。"
         ),
-        icon="globe",
+        icon="🌐",
         features=json.dumps(
             ["三网 CN2 GIA 直连", "免备案 · 分钟级交付", "KVM 全虚拟化 · 独立 IP",
              "Windows/Linux 一键重装", "7×24 工单支持"], ensure_ascii=False),
@@ -110,7 +110,7 @@ PRODUCTS = [
             "标配 100Gbps DDoS 清洗，适合已备案站点、小程序后端、API 服务与内网穿透。\n"
             "支持快照备份与弹性升配，按月起售。"
         ),
-        icon="shield",
+        icon="🛡️",
         features=json.dumps(
             ["多线 BGP 智能选路", "100G DDoS 高防", "已备案域名可绑定",
              "快照备份 · 弹性升配", "独立 IPv4"], ensure_ascii=False),
