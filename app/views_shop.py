@@ -1,0 +1,987 @@
+#!/usr/bin/env python3
+"""前台视图：商城、下单、支付、用户中心、工单。
+
+约定：每个函数接收 ctx，返回 (status, headers, body)。
+"""
+
+from __future__ import annotations
+
+import urllib.parse
+
+from . import core
+from .views_common import (breadcrumb, csrf_field, empty_state, field, money, pill, redirect,
+                           redirect_with, render, stat_card, status_pill, table)
+
+OS_CHOICES = ["Ubuntu 22.04", "Ubuntu 24.04", "Debian 12", "Debian 11", "CentOS 7.9",
+              "AlmaLinux 9", "Rocky 9", "Windows Server 2022"]
+MONTH_OPTIONS = [(1, "1 个月"), (3, "3 个月（季付）"), (6, "6 个月"), (12, "12 个月（年付）")]
+
+
+def _ok(ctx, title, body, **kwargs):
+    return render(ctx, title, body, **kwargs)
+
+
+# ---------------------------------------------------------------- 错误页
+
+def error_page(ctx, title: str, hint: str = "", status: int = 400):
+    body = f"""<section class="panel panel-center">
+  <div class="result-icon">!</div>
+  <h1>{core.esc(title)}</h1>
+  <p class="muted">{core.esc(hint)}</p>
+  <a class="btn btn-primary" href="/">返回首页</a>
+</section>"""
+    if ctx is None:
+        # 无 ctx 时（框架层直接输出）只返回 HTML 字符串，避免调用方拿到三元组
+        return (f"<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
+                f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                f"<title>{core.esc(title)} · {core.esc('KJ云主机')}</title>"
+                f"<style>body{{margin:0;background:#0b1120;color:#e6edf6;font-family:-apple-system,"
+                f"'PingFang SC','Microsoft YaHei',sans-serif;display:flex;min-height:100vh;"
+                f"align-items:center;justify-content:center;padding:24px}}"
+                f".box{{max-width:460px;text-align:center;background:#131a26;border:1px solid "
+                f"rgba(255,255,255,.08);border-radius:16px;padding:36px 28px}}"
+                f"h1{{font-size:20px;margin:0 0 10px}}p{{color:#8b98ab;margin:0 0 20px;line-height:1.7}}"
+                f"a{{display:inline-block;padding:10px 20px;border-radius:10px;"
+                f"background:linear-gradient(135deg,#3b82f6,#22d3ee);color:#04121f;"
+                f"font-weight:600;text-decoration:none}}</style></head><body><div class='box'>"
+                f"<h1>{core.esc(title)}</h1><p>{core.esc(hint)}</p>"
+                f"<a href='/'>返回首页</a></div></body></html>")
+    return _ok(ctx, title, body)
+
+
+def not_found_base(ctx):
+    if ctx is None:
+        return "<!DOCTYPE html><meta charset='utf-8'><title>404</title><p>页面不存在</p>"
+    return _ok(ctx, "页面不存在", '<section class="panel panel-center"><div class="result-icon">404</div>'
+                                 '<h1>没有找到这个页面</h1><p class="muted">链接可能已失效，或者商品已下架。</p>'
+                                 '<a class="btn btn-primary" href="/">回到首页</a></section>')
+
+
+# ---------------------------------------------------------------- 首页
+
+def home(ctx):
+    store = ctx["store"]
+    products = store.products()
+    announcements = store.announcements(limit=3)
+    plans_all = store.plans()
+    cheapest = min((p["price_month_cents"] for p in plans_all if p["price_month_cents"]), default=0)
+
+    cards = []
+    for product in products:
+        plans = store.plans(product["id"])
+        if not plans:
+            continue
+        low = min(p["price_month_cents"] for p in plans)
+        specs = plans[0]
+        feats = "".join("<li>%s</li>" % core.esc(f) for f in (product.get("features") or [])[:4])
+        cards.append(f"""
+    <article class="product-card">
+      <div class="product-top">
+        <span class="product-icon">{core.esc(product.get('icon') or '☁')}</span>
+        <div>
+          <h3>{core.esc(product['name'])}</h3>
+          <p class="muted">{core.esc(product.get('tagline') or '')}</p>
+        </div>
+      </div>
+      <div class="product-specs">
+        <span>{specs['cpu']} 核</span><span>{specs['memory_mb'] // 1024} GB 内存</span>
+        <span>{specs['disk_gb']} GB SSD</span><span>{specs['bandwidth_mbps']} Mbps</span>
+      </div>
+      <ul class="product-feats">{feats}</ul>
+      <div class="product-foot">
+        <div class="price"><em>¥</em>{money(low)}<span>/月起</span></div>
+        <a class="btn btn-primary" href="/p/{core.esc(product['code'])}">立即选购</a>
+      </div>
+    </article>""")
+
+    news = "".join(
+        f'<a class="news-item" href="/announcements"><span class="news-date">{core.esc(core.fmt_time(a["created_at"], "%m-%d"))}</span>'
+        f'<span class="news-title">{core.esc(a["title"])}</span></a>'
+        for a in announcements) or '<p class="muted">暂无公告</p>'
+
+    body = f"""
+<section class="hero">
+  <div class="hero-glow"></div>
+  <div class="hero-inner">
+    <span class="hero-badge">即时开通 · 7×24 运维 · 支付宝/微信</span>
+    <h1>高性价比<span class="grad">云服务器</span><br>开箱即用，3 分钟上线</h1>
+    <p class="hero-sub">{core.esc(ctx['settings'].get('site_notice') or '注册即享新人优惠，SSD 云盘 + 独享带宽')}</p>
+    <div class="hero-actions">
+      <a class="btn btn-primary btn-lg" href="/products">浏览全部套餐</a>
+      <a class="btn btn-ghost btn-lg" href="/register">免费注册</a>
+    </div>
+    <div class="hero-stats">
+      <div><strong>{core.esc(str(store.users_count()))}+</strong><span>注册用户</span></div>
+      <div><strong>{core.esc(str(len(plans_all)))}</strong><span>在售套餐</span></div>
+      <div><strong>¥{money(cheapest)}</strong><span>每月起</span></div>
+      <div><strong>99.9%</strong><span>可用性承诺</span></div>
+    </div>
+  </div>
+</section>
+
+<section class="section">
+  <div class="section-head"><h2>热门云服务器</h2><a class="link-more" href="/products">查看全部 →</a></div>
+  <div class="product-grid">{''.join(cards) or empty_state('还没有上架套餐', '请先到后台添加产品与套餐')}</div>
+</section>
+
+<section class="section section-split">
+  <div class="feature-list">
+    <h2>为什么选择我们</h2>
+    <div class="features">
+      <div class="feature"><span class="feature-ico">⚡</span><h3>秒级交付</h3><p>支付完成后自动调用上游 API 创建实例，通常 1 分钟内可用。</p></div>
+      <div class="feature"><span class="feature-ico">🛡</span><h3>稳定线路</h3><p>CN2 GIA / BGP 优化线路，含基础 DDoS 防护。</p></div>
+      <div class="feature"><span class="feature-ico">🌀</span><h3>自主面板</h3><p>开关机、重装系统、续费、查看流量，全部自助完成。</p></div>
+      <div class="feature"><span class="feature-ico">💬</span><h3>工单响应</h3><p>技术工单平均 10 分钟内响应，节假日不间断。</p></div>
+    </div>
+  </div>
+  <aside class="panel news-panel">
+    <div class="panel-head"><h3>最新公告</h3><a href="/announcements">全部</a></div>
+    <div class="news-list">{news}</div>
+    <div class="panel-head" style="margin-top:18px"><h3>需要帮助？</h3></div>
+    <p class="muted">不知道选哪个配置？把用途和预算告诉客服，我们给你选型建议。</p>
+    <a class="btn btn-ghost btn-block" href="/user/tickets">提交工单</a>
+  </aside>
+</section>
+"""
+    return _ok(ctx, "首页", body, active="home")
+
+
+# ---------------------------------------------------------------- 产品
+
+def products_page(ctx):
+    store = ctx["store"]
+    products = store.products()
+    blocks = []
+    for product in products:
+        plans = store.plans(product["id"])
+        rows = []
+        for plan in plans:
+            rows.append(
+                "<tr>"
+                f"<td><b>{core.esc(plan['name'])}</b><div class='muted small'>{core.esc(plan['region'])}</div></td>"
+                f"<td>{plan['cpu']} 核</td><td>{plan['memory_mb'] // 1024} GB</td>"
+                f"<td>{plan['disk_gb']} GB</td><td>{plan['bandwidth_mbps']} Mbps</td>"
+                f"<td>{plan['traffic_gb']} GB/月</td>"
+                f"<td class='price-cell'>¥{money(plan['price_month_cents'])}<span>/月</span></td>"
+                f"<td>{'<span class=\"stock-ok\">有货</span>' if plan['stock'] > 0 else '<span class=\"stock-no\">售罄</span>'}</td>"
+                f"<td><a class='btn btn-primary btn-sm' href='/order/new?plan={plan['id']}'>购买</a></td>"
+                "</tr>")
+        blocks.append(f"""
+    <section class="section" id="{core.esc(product['code'])}">
+      <div class="section-head">
+        <div><h2>{core.esc(product.get('icon') or '☁')} {core.esc(product['name'])}</h2>
+        <p class="muted">{core.esc(product.get('description') or product.get('tagline') or '')}</p></div>
+        <a class="link-more" href="/p/{core.esc(product['code'])}">详情 →</a>
+      </div>
+      {table(['套餐', 'CPU', '内存', '硬盘', '带宽', '流量', '价格', '库存', ''], rows, '该产品暂未配置套餐')}
+    </section>""")
+    body = f"""<div class="page-head"><h1>云服务器选型</h1><p class="muted">按月/季/年付费，随时升级；下单后自动开通。</p></div>
+{''.join(blocks) or empty_state('暂无在售产品', '管理员还没上架产品，请稍后再来。')}"""
+    return _ok(ctx, "云服务器", body, active="products")
+
+
+def product_detail(ctx):
+    store = ctx["store"]
+    product = store.product_by_code(ctx["params"]["code"])
+    if not product:
+        return error_page(ctx, "商品不存在", "该产品可能已下架，去列表看看其它机型。", 404)
+    plans = store.plans(product["id"])
+    rows = []
+    for plan in plans:
+        rows.append(
+            "<tr>"
+            f"<td><b>{core.esc(plan['name'])}</b></td>"
+            f"<td>{plan['cpu']} 核 / {plan['memory_mb'] // 1024} GB</td>"
+            f"<td>{plan['disk_gb']} GB SSD</td>"
+            f"<td>{plan['bandwidth_mbps']} Mbps / {plan['traffic_gb']} GB</td>"
+            f"<td>{core.esc(plan['region'])}</td>"
+            f"<td class='price-cell'>¥{money(plan['price_month_cents'])}<span>/月</span></td>"
+            f"<td><a class='btn btn-primary btn-sm' href='/order/new?plan={plan['id']}'>选购</a></td>"
+            "</tr>")
+    feats = "".join("<li>%s</li>" % core.esc(f) for f in (product.get("features") or []))
+    body = f"""
+{breadcrumb([('首页', '/'), ('云服务器', '/products'), (product['name'], '')])}
+<section class="panel">
+  <div class="product-hero">
+    <span class="product-icon product-icon-lg">{core.esc(product.get('icon') or '☁')}</span>
+    <div>
+      <h1>{core.esc(product['name'])}</h1>
+      <p class="muted">{core.esc(product.get('tagline') or '')}</p>
+      <ul class="product-feats product-feats-row">{feats}</ul>
+    </div>
+  </div>
+  <p class="product-desc">{core.esc(product.get('description') or '')}</p>
+  {table(['套餐', '配置', '系统盘', '带宽/流量', '地域', '价格', ''], rows, '暂无套餐')}
+</section>
+<section class="section">
+  <h2>常见问题</h2>
+  <div class="faq">
+    <details><summary>多久能开通？</summary><p>支付成功后系统自动调用上游创建实例，一般 30 秒到 2 分钟；若为人工开通机型，工单会在 30 分钟内处理。</p></details>
+    <details><summary>可以更换系统吗？</summary><p>可以，在「我的云主机」里点重装，选择目标系统即可（会清空数据，请先备份）。</p></details>
+    <details><summary>支持退款吗？</summary><p>开通后 24 小时内且未违反使用条款可申请原路退款，详见服务条款。</p></details>
+  </div>
+</section>"""
+    return _ok(ctx, product["name"], body, active="products")
+
+
+# ---------------------------------------------------------------- 下单
+
+def checkout(ctx):
+    store = ctx["store"]
+    plan_id = core.safe_int(ctx["query"].get("plan"))
+    plan = store.plan_by_id(plan_id)
+    if not plan or plan["status"] != "active":
+        return redirect_with(store, "/products", "warn", "套餐不存在或已下架")
+    if plan["stock"] <= 0:
+        return redirect_with(store, "/products", "warn", "该套餐已售罄")
+    product = store.product_by_id(plan["product_id"])
+    months = core.safe_int(ctx["query"].get("months"), 1)
+    if months not in (1, 3, 6, 12):
+        months = 1
+    amount = store.plan_price(plan, months)
+    os_list = plan.get("os_list") or OS_CHOICES
+    body = f"""
+{breadcrumb([('首页', '/'), ('云服务器', '/products'), (product['name'] if product else '套餐', ''), ('确认订单', '')])}
+<datalist id="os-list">{''.join('<option value="%s">' % core.esc(o) for o in os_list)}</datalist>
+<section class="checkout-grid">
+  <form class="panel" method="post" action="/order/new">
+    {csrf_field(ctx)}
+    <input type="hidden" name="plan_id" value="{plan['id']}">
+    <h2>确认配置</h2>
+    <div class="spec-summary">
+      <div><span>CPU</span><b>{plan['cpu']} 核</b></div>
+      <div><span>内存</span><b>{plan['memory_mb'] // 1024} GB</b></div>
+      <div><span>硬盘</span><b>{plan['disk_gb']} GB SSD</b></div>
+      <div><span>带宽</span><b>{plan['bandwidth_mbps']} Mbps</b></div>
+      <div><span>流量</span><b>{plan['traffic_gb']} GB/月</b></div>
+      <div><span>地域</span><b>{core.esc(plan['region'])}</b></div>
+    </div>
+    <div class="form-grid">
+      {field('购买时长', 'months', str(months), options=[(v, l) for v, l in MONTH_OPTIONS])}
+      {field('操作系统', 'os_name', os_list[0] if os_list else 'Ubuntu 22.04', options=[(o, o) for o in os_list])}
+      {field('主机名', 'hostname', 'kj-vps-' + core.gen_short(4), placeholder='仅字母数字与短横线', hint='用于实例显示名，可留空')}
+      {field('优惠码', 'coupon', '', placeholder='有优惠码填这里')}
+    </div>
+    <label class="checkbox"><input type="checkbox" required> 我已阅读并同意 <a href="/help#tos" target="_blank">服务条款</a></label>
+    <button class="btn btn-primary btn-lg btn-block" type="submit">提交订单</button>
+  </form>
+  <aside class="panel panel-summary">
+    <h3>订单摘要</h3>
+    <div class="sum-row"><span>套餐</span><b>{core.esc(plan['name'])}</b></div>
+    <div class="sum-row"><span>配置</span><b>{plan['cpu']}核 {plan['memory_mb'] // 1024}G {plan['disk_gb']}G</b></div>
+    <div class="sum-row"><span>周期</span><b id="sum-months">{months} 个月</b></div>
+    <div class="sum-row sum-total"><span>应付</span><b>¥<span id="sum-total">{money(amount)}</span></b></div>
+    <p class="muted small">支持余额支付与支付宝/微信扫码，支付后自动开通。</p>
+    <div class="trust-list">
+      <span>✓ 即时开通</span><span>✓ 24 小时可退</span><span>✓ 工单支持</span>
+    </div>
+  </aside>
+</section>
+<script>
+(function(){{
+  var prices = {{1:{plan['price_month_cents']/100},3:{(store.plan_price(plan,3))/100},6:{(store.plan_price(plan,6))/100},12:{(store.plan_price(plan,12))/100}}};
+  var sel = document.querySelector('[name=months]'), out = document.getElementById('sum-total'), lab = document.getElementById('sum-months');
+  if(!sel) return;
+  sel.addEventListener('change', function(){{
+    var v = parseInt(sel.value,10) || 1;
+    out.textContent = (prices[v]||prices[1]).toFixed(2);
+    lab.textContent = v + ' 个月';
+  }});
+}})();
+</script>"""
+    return _ok(ctx, "确认订单", body)
+
+
+def checkout_submit(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    form = ctx["form"]
+    plan = store.plan_by_id(core.safe_int(form.get("plan_id")))
+    if not plan or plan["status"] != "active":
+        return redirect_with(store, "/products", "danger", "套餐不存在或已下架")
+    months = core.safe_int(form.get("months"), 1)
+    if months not in (1, 3, 6, 12):
+        months = 1
+    coupon = None
+    code = (form.get("coupon") or "").strip().upper()
+    if code:
+        amount = store.plan_price(plan, months)
+        ok, msg, coupon = store.coupon_check(code, user["id"], amount)
+        if not ok:
+            return redirect_with(store, "/order/new?plan=%d&months=%d" % (plan["id"], months), "danger", msg)
+    hostname = (form.get("hostname") or "").strip()[:40] or ("kj-" + core.gen_short(6))
+    order = store.order_create(user["id"], plan, months, form.get("os_name") or "", hostname, coupon)
+    if coupon:
+        store.coupon_consume(coupon, user["id"], order["order_no"])
+    store.audit(user["id"], "create_order", order["order_no"], plan["name"], ctx["ip"])
+    return redirect("/pay/" + order["order_no"])
+
+
+def order_detail(ctx):
+    store = ctx["store"]
+    order = store.order_detail(ctx["params"]["no"])
+    if not order or (order["user_id"] != ctx["user"]["id"] and ctx["user"].get("role") != "admin"):
+        return error_page(ctx, "订单不存在", "请确认订单号是否正确", 404)
+    plan = order.get("plan") or {}
+    body = f"""
+{breadcrumb([('首页', '/'), ('我的订单', '/user/orders'), (order['order_no'], '')])}
+<section class="panel">
+  <div class="panel-head"><h1>订单 {core.esc(order['order_no'])}</h1>{status_pill(order['status'])}</div>
+  <div class="kv-grid">
+    <div><span>套餐</span><b>{core.esc(plan.get('name') or '-')}</b></div>
+    <div><span>配置</span><b>{plan.get('cpu','-')}核 {int(plan.get('memory_mb',0))//1024 if plan else '-'}G {plan.get('disk_gb','-')}G</b></div>
+    <div><span>周期</span><b>{order['months']} 个月</b></div>
+    <div><span>下单时间</span><b>{core.fmt_time(order['created_at'])}</b></div>
+    <div><span>订单金额</span><b>¥{money(order['amount_cents'])}</b></div>
+    <div><span>优惠</span><b>-¥{money(order['discount_cents'])}</b></div>
+    <div><span>实付</span><b class="text-accent">¥{money(order['total_cents'])}</b></div>
+    <div><span>支付方式</span><b>{core.esc(order.get('pay_method') or '-')}</b></div>
+  </div>
+  {f'<div class="alert alert-warn">开通失败：{core.esc(order["error_msg"])}</div>' if order.get('error_msg') else ''}
+  <div class="btn-row">
+    {('<a class="btn btn-primary" href="/pay/' + order['order_no'] + '">去支付</a>') if order['status'] == 'pending' else ''}
+    {('<a class="btn btn-ghost" href="/user/services">查看我的云主机</a>') if order['status'] in ('active', 'paid') else ''}
+  </div>
+</section>
+<section class="panel">
+  <h3>开通流程</h3>
+  <ol class="steps">
+    <li class="{'done' if order['status'] != 'pending' else ''}">提交订单</li>
+    <li class="{'done' if order['status'] in ('paid','provisioning','active') else ''}">完成支付</li>
+    <li class="{'done' if order['status'] in ('provisioning','active') else ''}">上游创建实例</li>
+    <li class="{'done' if order['status'] == 'active' else ''}">交付可用</li>
+  </ol>
+</section>"""
+    return _ok(ctx, "订单详情", body)
+
+
+def order_cancel(ctx):
+    store = ctx["store"]
+    order = store.order_by_no(ctx["params"]["no"])
+    if not order or order["user_id"] != ctx["user"]["id"]:
+        return redirect_with(store, "/user/orders", "danger", "订单不存在")
+    if order["status"] == "pending":
+        store.order_set_status(order["order_no"], "closed")
+        store.audit(ctx["user"]["id"], "cancel_order", order["order_no"], "", ctx["ip"])
+        return redirect_with(store, "/user/orders", "ok", "订单已取消")
+    return redirect_with(store, "/order/" + order["order_no"], "warn", "该订单当前状态不能取消")
+
+
+# ---------------------------------------------------------------- 支付
+
+def pay_page(ctx):
+    store = ctx["store"]
+    order = store.order_detail(ctx["params"]["no"])
+    if not order or order["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "订单不存在", "", 404)
+    if order["status"] != "pending":
+        return redirect_with(store, "/order/" + order["order_no"], "info", "该订单已支付或已关闭")
+    epay = ctx["epay"]
+    methods = epay.methods()
+    balance = core.safe_int(ctx["user"].get("balance_cents"))
+    method_cards = "".join(
+        f'<label class="pay-method"><input type="radio" name="method" value="{m["id"]}"'
+        f'{" checked" if i == 0 else ""}><span class="pm-name">{core.esc(m["label"])}</span></label>'
+        for i, m in enumerate(methods))
+    if not methods:
+        method_cards = '<p class="muted">尚未配置在线支付方式，可用余额支付或联系客服。</p>'
+    body = f"""
+{breadcrumb([('首页', '/'), ('我的订单', '/user/orders'), ('收银台', '')])}
+<section class="pay-grid">
+  <form class="panel" method="post" action="/pay/{order['order_no']}">
+    {csrf_field(ctx)}
+    <h1>收银台</h1>
+    <div class="pay-amount"><em>¥</em>{money(order['total_cents'])}</div>
+    <p class="muted">订单号 {core.esc(order['order_no'])} · {core.esc((order.get('plan') or {}).get('name') or '')}</p>
+    <div class="divider"></div>
+    <h3>选择支付方式</h3>
+    <div class="pay-methods">{method_cards}</div>
+    <button class="btn btn-primary btn-lg btn-block" type="submit" name="method" value="online">前往支付</button>
+  </form>
+  <aside class="panel panel-summary">
+    <h3>余额支付</h3>
+    <p>当前余额：<b class="text-accent">¥{money(balance)}</b></p>
+    <form method="post" action="/pay/{order['order_no']}">
+      {csrf_field(ctx)}
+      <input type="hidden" name="method" value="balance">
+      <button class="btn btn-ghost btn-block" type="submit" {'disabled' if balance < order['total_cents'] else ''}>
+        {'余额不足，差 ¥' + money(order['total_cents'] - balance) if balance < order['total_cents'] else '用余额支付 ¥' + money(order['total_cents'])}
+      </button>
+    </form>
+    <div class="divider"></div>
+    <h3>已经付过了？</h3>
+    <p class="muted small">扫码付款后网关会自动回调入账。若几分钟仍未到账，点下面按钮主动查一次单（静态收款码必须用这个确认）。</p>
+    <form method="post" action="/pay/{order['order_no']}/check">
+      {csrf_field(ctx)}
+      <button class="btn btn-block" type="submit">我已完成支付，刷新状态</button>
+    </form>
+    <div class="divider"></div>
+    <p class="muted small">{core.esc(ctx['settings'].get('manual_pay_text') or '')}</p>
+  </aside>
+</section>"""
+    return _ok(ctx, "收银台", body)
+
+
+def pay_submit(ctx):
+    store = ctx["store"]
+    order = store.order_by_no(ctx["params"]["no"])
+    if not order or order["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "订单不存在", "", 404)
+    if order["status"] != "pending":
+        return redirect_with(store, "/order/" + order["order_no"], "info", "该订单已支付或已关闭")
+
+    method = (ctx["form"].get("method") or "online").strip()
+    if method == "balance":
+        balance = core.safe_int(ctx["user"].get("balance_cents"))
+        if balance < order["total_cents"]:
+            return redirect_with(store, "/pay/" + order["order_no"], "danger", "余额不足")
+        store.user_balance_add(order["user_id"], -order["total_cents"], "订单支付 %s" % order["order_no"], order["order_no"])
+        store.order_mark_paid(order["order_no"], "BALANCE-" + order["order_no"], "balance", "balance")
+        _after_paid(store, ctx, order["order_no"])
+        return redirect_with(store, "/order/" + order["order_no"], "ok", "支付成功，正在为你开通")
+
+    epay = ctx["epay"]
+    if not epay.configured:
+        return redirect_with(store, "/pay/" + order["order_no"], "danger",
+                             "在线支付未配置（后台→设置→支付），可用余额支付")
+    pay_method = (ctx["form"].get("pay_type") or (epay.methods() or [{"id": "alipay"}])[0]["id"]).strip()
+    if method not in ("online",):
+        pay_method = method if method in ("alipay", "wxpay", "qqpay", "unionpay") else pay_method
+    root = (ctx["settings"].get("site_url") or "").rstrip("/")
+    if not root:
+        root = "https://%s" % (ctx["settings"].get("domain") or "")
+    notify = root + "/epay/notify"
+    back = root + "/epay/return"
+    url = epay.build_submit(order, pay_method, notify, back)
+    store.audit(order["user_id"], "pay_start", order["order_no"], pay_method, ctx["ip"])
+    return redirect(url)
+
+
+def pay_check(ctx):
+    """主动查单：静态收款码没有异步回调，靠这里让买家自己触发确认。"""
+    store = ctx["store"]
+    order = store.order_by_no(ctx["params"]["no"])
+    if not order or order["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "订单不存在", "请确认订单号是否正确", 404)
+    if order["status"] != "pending":
+        return redirect_with(store, "/order/" + order["order_no"], "info", "该订单已支付或已关闭")
+    epay = ctx["epay"]
+    if not epay.configured:
+        return redirect_with(store, "/pay/" + order["order_no"], "danger", "在线支付未配置")
+    data = epay.query(order["order_no"]) or {}
+    if core.safe_int(data.get("code")) != 1:
+        return redirect_with(store, "/pay/" + order["order_no"], "danger",
+                             "查单失败：%s" % (data.get("msg") or "支付网关无响应"))
+    paid = (core.safe_int(data.get("status")) == 1
+            or str(data.get("trade_status") or "").upper() in ("TRADE_SUCCESS", "TRADE_FINISHED"))
+    if not paid:
+        return redirect_with(store, "/pay/" + order["order_no"], "warn",
+                             "网关还没有收到这笔付款。若是微信/QQ/银联静态收款码，需客服人工核对，请提交工单或联系客服")
+    store.order_mark_paid(order["order_no"], str(data.get("trade_no") or ""),
+                          str(data.get("type") or ""), core.dump_json(data))
+    _after_paid(store, ctx, order["order_no"])
+    core.log("主动查单确认到账：%s" % order["order_no"])
+    return redirect_with(store, "/order/" + order["order_no"], "ok", "支付已确认，正在为你开通")
+
+
+def _after_paid(store, ctx, order_no: str) -> None:
+    """支付成功后：入队开通（人工开通则停在待开通）。"""
+    if store.get_bool("auto_provision", True):
+        try:
+            ctx["provisioner"].enqueue(order_no)
+        except Exception:  # noqa: BLE001
+            core.log("开通入队失败 %s" % order_no, "WARN")
+
+
+def epay_notify(ctx):
+    store = ctx["store"]
+    params = dict(ctx["query"])
+    params.update(ctx["form"])
+    epay = ctx["epay"]
+    ok, msg = epay.verify(params)
+    order_no = params.get("out_trade_no") or ""
+    trade_no = params.get("trade_no") or ""
+    if not ok:
+        store.audit(None, "epay_notify_bad_sign", order_no, msg, ctx["ip"])
+        return 200, {"Content-Type": "text/plain; charset=utf-8"}, "fail"
+    order = store.order_by_no(order_no)
+    if not order:
+        return 200, {"Content-Type": "text/plain; charset=utf-8"}, "fail"
+    paid_cents = core.yuan_to_cents(params.get("money"))
+    if paid_cents and paid_cents < order["total_cents"]:
+        store.audit(None, "epay_amount_mismatch", order_no, "%s < %s" % (paid_cents, order["total_cents"]), ctx["ip"])
+        return 200, {"Content-Type": "text/plain; charset=utf-8"}, "fail"
+    if str(params.get("trade_status") or "").upper() not in ("TRADE_SUCCESS", "TRADE_FINISHED", ""):
+        return 200, {"Content-Type": "text/plain; charset=utf-8"}, "success"
+    store.order_mark_paid(order_no, trade_no, params.get("type") or "", core.dump_json(params))
+    _after_paid(store, ctx, order_no)
+    core.log("易支付回调成功：%s trade_no=%s" % (order_no, trade_no))
+    return 200, {"Content-Type": "text/plain; charset=utf-8"}, "success"
+
+
+def epay_return(ctx):
+    store = ctx["store"]
+    params = dict(ctx["query"])
+    epay = ctx["epay"]
+    order_no = params.get("out_trade_no") or ""
+    ok, _ = epay.verify(params)
+    order = store.order_by_no(order_no)
+    if ok and order and order["status"] == "pending" and str(params.get("trade_status") or "").upper() == "TRADE_SUCCESS":
+        store.order_mark_paid(order_no, params.get("trade_no") or "", params.get("type") or "", core.dump_json(params))
+        _after_paid(store, ctx, order_no)
+    if not order:
+        return redirect_with(store, "/user/orders", "warn", "未找到对应订单")
+    level = "ok" if order.get("status") in ("paid", "provisioning", "active") else "info"
+    return redirect_with(store, "/order/" + order_no, level, "支付已完成，正在处理")
+
+
+# ---------------------------------------------------------------- 公告 / 帮助
+
+def announcements_page(ctx):
+    store = ctx["store"]
+    items = store.announcements(only_active=True, limit=50)
+    cards = "".join(f"""
+    <article class="panel news-article">
+      <div class="panel-head"><h3>{core.esc(a['title'])}</h3><span class="muted small">{core.fmt_time(a['created_at'])}</span></div>
+      <p class="pre-line">{core.esc(a['body'])}</p>
+    </article>""" for a in items) or empty_state("暂无公告")
+    return _ok(ctx, "公告", f'<div class="page-head"><h1>服务公告</h1></div>{cards}', active="news")
+
+
+def help_page(ctx):
+    tos = ctx["settings"].get("tos") or ""
+    body = f"""
+<div class="page-head"><h1>帮助中心</h1><p class="muted">常见问题、开通流程与售后政策</p></div>
+<section class="help-grid">
+  <div class="panel">
+    <h2>如何开通一台云服务器</h2>
+    <ol class="steps steps-vertical">
+      <li><b>注册账号</b>：邮箱或手机号注册，支持邀请码。</li>
+      <li><b>选购套餐</b>：在「云服务器」页选择地域与配置。</li>
+      <li><b>支付订单</b>：余额或支付宝/微信扫码。</li>
+      <li><b>等待开通</b>：自动开通通常 1 分钟内，人工开通 30 分钟内。</li>
+      <li><b>登录使用</b>：在「我的云主机」查看 IP 与初始密码。</li>
+    </ol>
+  </div>
+  <div class="panel">
+    <h2>售后与退款</h2>
+    <div class="faq">
+      <details><summary>可以退款吗？</summary><p>开通后 24 小时内、未违反条款可申请退款，按未使用天数折算。</p></details>
+      <details><summary>流量超了会怎样？</summary><p>超出套餐流量后限速，可在用户中心升级或购买加油包。</p></details>
+      <details><summary>数据会丢吗？</summary><p>请自行做好备份。销毁实例后数据不可恢复。</p></details>
+    </div>
+  </div>
+</section>
+<section class="panel" id="tos"><h2>服务条款</h2><p class="pre-line muted">{core.esc(tos)}</p></section>"""
+    return _ok(ctx, "帮助中心", body, active="help")
+
+
+# ---------------------------------------------------------------- 登录注册
+
+def login_page(ctx):
+    if ctx["user"]:
+        return redirect("/user")
+    return _ok(ctx, "登录", f"""
+<section class="auth-wrap">
+  <form class="panel auth-card" method="post" action="/login">
+    {csrf_field(ctx)}
+    <h1>欢迎回来</h1>
+    <p class="muted">登录后可管理云主机与订单</p>
+    {field('邮箱 / 手机号', 'login', ctx['query'].get('login', ''), required=True, placeholder='you@example.com')}
+    {field('密码', 'password', '', type='password', required=True, placeholder='输入密码')}
+    <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/user'))}">
+    <button class="btn btn-primary btn-block btn-lg" type="submit">登录</button>
+    <p class="auth-alt">还没有账号？<a href="/register">立即注册</a></p>
+  </form>
+</section>""")
+
+
+def login_submit(ctx):
+    store = ctx["store"]
+    login = (ctx["form"].get("login") or "").strip()
+    password = ctx["form"].get("password") or ""
+    user = store.user_by_login(login)
+    if not user or not core.verify_password(password, user["password_hash"], user["salt"]):
+        store.audit(user["id"] if user else None, "login_fail", login, "", ctx["ip"])
+        return redirect_with(store, "/login", "danger", "账号或密码错误")
+    if user["status"] != "active":
+        return redirect_with(store, "/login", "danger", "账号已被禁用，请联系客服")
+    token = store.session_create(user["id"], "web", ctx["ip"], ctx["ua"])
+    store.user_update(user["id"], last_login_at=core.now_str(), last_ip=ctx["ip"])
+    store.audit(user["id"], "login", login, "", ctx["ip"])
+    nxt = ctx["form"].get("next") or "/user"
+    if not nxt.startswith("/"):
+        nxt = "/user"
+    _, headers, body = redirect(nxt)
+    headers["_set_cookie"] = "sid=%s; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" % token
+    return 302, headers, body
+
+
+def register_page(ctx):
+    if ctx["user"]:
+        return redirect("/user")
+    if not ctx["settings"].get("register_enabled", "1") == "1":
+        return error_page(ctx, "暂停注册", "站点当前关闭了新用户注册，请联系客服。", 403)
+    return _ok(ctx, "注册", f"""
+<section class="auth-wrap">
+  <form class="panel auth-card" method="post" action="/register">
+    {csrf_field(ctx)}
+    <h1>创建账号</h1>
+    <p class="muted">注册即可下单购买云服务器</p>
+    {field('邮箱 / 手机号', 'login', ctx['query'].get('login', ''), required=True, placeholder='you@example.com')}
+    {field('昵称', 'name', '', placeholder='可留空')}
+    {field('密码', 'password', '', type='password', required=True, placeholder='至少 8 位，建议字母+数字', hint='密码至少 8 位')}
+    {field('重复密码', 'password2', '', type='password', required=True, placeholder='再输入一次')}
+    {field('邀请码（可选）', 'invite', ctx['query'].get('invite', ''), placeholder='填写可享优惠')}
+    <label class="checkbox"><input type="checkbox" name="agree" required> 我已阅读并同意 <a href="/help#tos">服务条款</a></label>
+    <button class="btn btn-primary btn-block btn-lg" type="submit">注册</button>
+    <p class="auth-alt">已有账号？<a href="/login">直接登录</a></p>
+  </form>
+</section>""")
+
+
+def register_submit(ctx):
+    store = ctx["store"]
+    if not store.get_bool("register_enabled", True):
+        return redirect_with(store, "/register", "danger", "站点已关闭注册")
+    form = ctx["form"]
+    login = (form.get("login") or "").strip()
+    password = form.get("password") or ""
+    if not (core.is_email(login) or core.is_phone(login)):
+        return redirect_with(store, "/register", "danger", "请输入正确的邮箱或手机号")
+    if len(password) < 8:
+        return redirect_with(store, "/register", "danger", "密码至少 8 位")
+    if password != (form.get("password2") or ""):
+        return redirect_with(store, "/register", "danger", "两次输入的密码不一致")
+    if store.user_by_login(login):
+        return redirect_with(store, "/register", "danger", "该账号已注册，请直接登录")
+    user = store.user_create(login, password, form.get("name") or "", ctx["ip"])
+    inviter = store.user_bind_inviter(user["id"], form.get("invite") or "")
+    if inviter:
+        bonus = store.get_int("invite_bonus_cents", 500)
+        if bonus > 0:
+            store.user_balance_add(inviter["id"], bonus, "邀请返利：%s" % login, "INVITE-%d" % user["id"])
+    store.audit(user["id"], "register", login, "invite_by=%s" % (inviter["id"] if inviter else ""), ctx["ip"])
+    token = store.session_create(user["id"], "web", ctx["ip"], ctx["ua"])
+    _, headers, body = redirect_with(store, "/user", "ok", "注册成功，欢迎加入！")
+    headers["_set_cookie"] = "sid=%s; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" % token
+    return 302, headers, body
+
+
+def logout(ctx):
+    token = ""
+    if ctx["user"]:
+        store = ctx["store"]
+        store.audit(ctx["user"]["id"], "logout", "", "", ctx["ip"])
+    _, headers, body = redirect("/")
+    headers["_set_cookie"] = ["sid=; Path=/; Max-Age=0", "asid=; Path=/; Max-Age=0"]
+    return 302, headers, body
+
+
+# ---------------------------------------------------------------- 用户中心
+
+def _user_nav(active: str) -> str:
+    items = [("/user", "概览", "home"), ("/user/services", "我的云主机", "services"),
+             ("/user/orders", "订单", "orders"), ("/user/balance", "余额", "balance"),
+             ("/user/tickets", "工单", "tickets"), ("/user/invite", "邀请", "invite")]
+    links = "".join('<a class="side-link%s" href="%s">%s</a>' % (" is-active" if k == active else "", h, l)
+                    for h, l, k in items)
+    return '<nav class="side-nav">%s</nav>' % links
+
+
+def user_home(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    services = store.services_of_user(user["id"])
+    orders = store.orders_of_user(user["id"], 5)
+    tickets = store.tickets_of_user(user["id"])
+    expire_soon = [s for s in services if s["status"] == "active" and core.days_left(s["expire_at"]) <= 7]
+    cards = "".join(f"""
+      <a class="svc-card" href="/user/services/{s['id']}">
+        <div class="svc-top"><b>{core.esc(s['name'])}</b>{status_pill(s['status'])}</div>
+        <div class="svc-meta"><span>{core.esc(s['ip'] or '分配中')}</span><span>{s['cpu']}核 {s['memory_mb']//1024}G</span></div>
+        <div class="svc-foot"><span>到期 {core.fmt_time(s['expire_at'], '%Y-%m-%d')}</span><span>{core.days_left(s['expire_at'])} 天</span></div>
+      </a>""" for s in services[:6])
+
+    body = f"""
+<div class="dash">
+  {_user_nav('home')}
+  <div class="dash-main">
+    <div class="page-head"><h1>你好，{core.esc(user.get('name') or user.get('email'))}</h1>
+      <p class="muted">账号 {core.esc(user.get('email') or user.get('phone') or '')}</p></div>
+    <div class="stat-grid">
+      {stat_card('账户余额', '¥' + money(user.get('balance_cents')), '可用于直接付款', 'accent')}
+      {stat_card('云主机', str(len(services)), '运行中 %d 台' % len([s for s in services if s['status'] == 'active']))}
+      {stat_card('未付款订单', str(len([o for o in orders if o['status'] == 'pending'])), '待支付', 'warn')}
+      {stat_card('待处理工单', str(len([t for t in tickets if t['status'] != 'closed'])), '技术支持')}
+    </div>
+    {f'<div class="alert alert-warn">你有 {len(expire_soon)} 台云主机 7 天内到期，请及时续费。</div>' if expire_soon else ''}
+    <section class="panel">
+      <div class="panel-head"><h3>我的云主机</h3><a href="/user/services">管理全部 →</a></div>
+      <div class="svc-grid">{cards or empty_state('还没有云主机', '选购一台开始使用', '<a class="btn btn-primary" href="/products">去选购</a>')}</div>
+    </section>
+    <section class="panel">
+      <div class="panel-head"><h3>最近订单</h3><a href="/user/orders">全部订单 →</a></div>
+      {table(['订单号', '套餐', '金额', '状态', '时间', ''], [
+        "<td><a href='/order/%s'>%s</a></td><td>%s</td><td>¥%s</td><td>%s</td><td>%s</td><td>%s</td>" % (
+            o['order_no'], o['order_no'], core.esc(o.get('plan_name') or '-'), money(o['total_cents']),
+            status_pill(o['status']), core.fmt_time(o['created_at'], '%m-%d %H:%M'),
+            ("<a class='btn btn-sm btn-primary' href='/pay/%s'>支付</a>" % o['order_no']) if o['status'] == 'pending' else "")
+        for o in orders], '暂无订单')}
+    </section>
+  </div>
+</div>"""
+    return _ok(ctx, "用户中心", body, wide=True)
+
+
+def user_profile_save(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    store.user_update(user["id"], name=(ctx["form"].get("name") or "")[:40],
+                      email=(ctx["form"].get("email") or "").strip() or user.get("email"),
+                      phone=(ctx["form"].get("phone") or "").strip() or user.get("phone"))
+    return redirect_with(store, "/user", "ok", "资料已更新")
+
+
+def user_password_save(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    old = ctx["form"].get("old_password") or ""
+    new = ctx["form"].get("new_password") or ""
+    if not core.verify_password(old, user["password_hash"], user["salt"]):
+        return redirect_with(store, "/user", "danger", "原密码不正确")
+    if len(new) < 8:
+        return redirect_with(store, "/user", "danger", "新密码至少 8 位")
+    store.user_set_password(user["id"], new)
+    store.audit(user["id"], "change_password", "", "", ctx["ip"])
+    return redirect_with(store, "/user", "ok", "密码已修改")
+
+
+def user_services(ctx):
+    store = ctx["store"]
+    services = store.services_of_user(ctx["user"]["id"])
+    rows = []
+    for s in services:
+        rows.append(
+            f"<td><a href='/user/services/{s['id']}'><b>{core.esc(s['name'])}</b></a>"
+            f"<div class='muted small'>{core.esc(s['service_no'])}</div></td>"
+            f"<td>{core.esc(s['ip'] or '分配中')}</td>"
+            f"<td>{s['cpu']}核 / {s['memory_mb'] // 1024}G / {s['disk_gb']}G</td>"
+            f"<td>{core.esc(s['os_name'] or '-')}</td>"
+            f"<td>{status_pill(s['status'])}</td>"
+            f"<td>{core.fmt_time(s['expire_at'], '%Y-%m-%d')}<div class='muted small'>{core.days_left(s['expire_at'])} 天</div></td>"
+            f"<td><a class='btn btn-sm' href='/user/services/{s['id']}'>管理</a></td>")
+    body = f"""
+<div class="dash">{_user_nav('services')}
+  <div class="dash-main">
+    <div class="page-head"><h1>我的云主机</h1><a class="btn btn-primary btn-sm" href="/products">+ 新购</a></div>
+    {table(['实例', 'IP', '配置', '系统', '状态', '到期', ''], rows, '暂无云主机，去选购一台吧')}
+  </div>
+</div>"""
+    return _ok(ctx, "我的云主机", body, wide=True)
+
+
+def user_service_detail(ctx):
+    store = ctx["store"]
+    service = store.service_detail(core.safe_int(ctx["params"]["sid"]))
+    if not service or service["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "实例不存在", "", 404)
+    os_list = (service.get("plan") or {}).get("os_list") or OS_CHOICES
+    body = f"""
+{breadcrumb([('用户中心', '/user'), ('我的云主机', '/user/services'), (service['name'], '')])}
+<section class="panel">
+  <div class="panel-head"><h1>{core.esc(service['name'])}</h1>{status_pill(service['status'])}</div>
+  <div class="kv-grid">
+    <div><span>实例编号</span><b>{core.esc(service['service_no'])}</b></div>
+    <div><span>公网 IP</span><b>{core.esc(service['ip'] or '分配中…')}</b></div>
+    <div><span>登录用户</span><b>{core.esc(service['login_user'])}</b></div>
+    <div><span>初始密码</span><b class="mono">{core.esc(service['login_pass'] or '—')}</b></div>
+    <div><span>配置</span><b>{service['cpu']} 核 / {service['memory_mb'] // 1024} GB / {service['disk_gb']} GB</b></div>
+    <div><span>带宽</span><b>{service['bandwidth_mbps']} Mbps</b></div>
+    <div><span>已用流量</span><b>{service['used_traffic_gb']} / {service['traffic_gb']} GB</b></div>
+    <div><span>到期时间</span><b>{core.fmt_time(service['expire_at'])}（{core.days_left(service['expire_at'])} 天）</b></div>
+  </div>
+  <div class="btn-row">
+    <form method="post" action="/user/services/{service['id']}/power">{csrf_field(ctx)}
+      <input type="hidden" name="action" value="start"><button class="btn btn-sm" type="submit">开机</button></form>
+    <form method="post" action="/user/services/{service['id']}/power">{csrf_field(ctx)}
+      <input type="hidden" name="action" value="stop"><button class="btn btn-sm" type="submit">关机</button></form>
+    <form method="post" action="/user/services/{service['id']}/power">{csrf_field(ctx)}
+      <input type="hidden" name="action" value="reboot"><button class="btn btn-sm" type="submit">重启</button></form>
+    <a class="btn btn-primary btn-sm" href="/order/new?plan={service['plan_id']}&months=1">续费 / 升级</a>
+  </div>
+</section>
+<section class="panel">
+  <h3>重装系统</h3>
+  <p class="muted small">重装会清空系统盘数据，请先备份。</p>
+  <form method="post" action="/user/services/{service['id']}/reinstall" class="form-row">
+    {csrf_field(ctx)}
+    <select class="input" name="os_name">{''.join('<option>%s</option>' % core.esc(o) for o in os_list)}</select>
+    <button class="btn btn-danger" type="submit" onclick="return confirm('确认重装？系统盘数据将被清空')">立即重装</button>
+  </form>
+</section>"""
+    return _ok(ctx, service["name"], body)
+
+
+def user_service_power(ctx):
+    store = ctx["store"]
+    sid = core.safe_int(ctx["params"]["sid"])
+    service = store.service_by_id(sid)
+    if not service or service["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "实例不存在", "", 404)
+    action = (ctx["form"].get("action") or "").strip()
+    if action not in ("start", "stop", "reboot"):
+        return redirect_with(store, "/user/services/%d" % sid, "danger", "不支持的操作")
+    ok, msg = ctx["provisioner"].power(sid, action, ctx["user"]["id"])
+    return redirect_with(store, "/user/services/%d" % sid, "ok" if ok else "danger", msg)
+
+
+def user_service_reinstall(ctx):
+    store = ctx["store"]
+    sid = core.safe_int(ctx["params"]["sid"])
+    service = store.service_by_id(sid)
+    if not service or service["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "实例不存在", "", 404)
+    os_name = (ctx["form"].get("os_name") or "").strip()
+    ok, msg = ctx["provisioner"].reinstall(sid, os_name, ctx["user"]["id"])
+    return redirect_with(store, "/user/services/%d" % sid, "ok" if ok else "danger", msg)
+
+
+def user_orders(ctx):
+    store = ctx["store"]
+    orders = store.orders_of_user(ctx["user"]["id"], 100)
+    rows = []
+    for o in orders:
+        rows.append(
+            f"<td><a href='/order/{o['order_no']}'>{core.esc(o['order_no'])}</a></td>"
+            f"<td>{core.esc(o.get('plan_name') or '-')}</td><td>{o['months']} 个月</td>"
+            f"<td>¥{money(o['total_cents'])}</td><td>{status_pill(o['status'])}</td>"
+            f"<td>{core.fmt_time(o['created_at'], '%Y-%m-%d %H:%M')}</td>"
+            f"<td>{('<a class=\"btn btn-sm btn-primary\" href=\"/pay/' + o['order_no'] + '\">支付</a>') if o['status'] == 'pending' else ''}</td>")
+    body = f"""<div class="dash">{_user_nav('orders')}<div class="dash-main">
+<div class="page-head"><h1>我的订单</h1></div>
+{table(['订单号', '套餐', '周期', '金额', '状态', '下单时间', ''], rows, '暂无订单')}
+</div></div>"""
+    return _ok(ctx, "我的订单", body, wide=True)
+
+
+def user_balance(ctx):
+    store = ctx["store"]
+    logs = store.q("SELECT * FROM balance_logs WHERE user_id=? ORDER BY id DESC LIMIT 100", (ctx["user"]["id"],))
+    rows = [f"<td>{core.fmt_time(l['created_at'])}</td><td class='{'text-accent' if l['amount_cents'] > 0 else 'text-danger'}'>"
+            f"{'+' if l['amount_cents'] > 0 else ''}¥{money(l['amount_cents'])}</td>"
+            f"<td>¥{money(l['balance_after'])}</td><td>{core.esc(l['reason'])}</td>" for l in logs]
+    body = f"""<div class="dash">{_user_nav('balance')}<div class="dash-main">
+<div class="page-head"><h1>账户余额</h1></div>
+<div class="stat-grid">{stat_card('当前余额', '¥' + money(ctx['user'].get('balance_cents')), '可直接用于下单', 'accent')}</div>
+<section class="panel"><h3>余额明细</h3>
+{table(['时间', '变动', '余额', '说明'], rows, '暂无记录')}
+<p class="muted small">需要充值请联系客服，或在提交工单时说明金额。</p></section>
+</div></div>"""
+    return _ok(ctx, "账户余额", body, wide=True)
+
+
+def user_tickets(ctx):
+    store = ctx["store"]
+    tickets = store.tickets_of_user(ctx["user"]["id"])
+    rows = [f"<td><a href='/user/tickets/{t['id']}'>{core.esc(t['subject'])}</a><div class='muted small'>{core.esc(t['ticket_no'])}</div></td>"
+            f"<td>{core.esc(t['category'])}</td><td>{status_pill(t['status'])}</td>"
+            f"<td>{core.fmt_time(t['updated_at'])}</td>" for t in tickets]
+    body = f"""<div class="dash">{_user_nav('tickets')}<div class="dash-main">
+<div class="page-head"><h1>工单支持</h1></div>
+<section class="panel">
+  <h3>提交新工单</h3>
+  <form method="post" action="/user/tickets" class="form-grid">
+    {csrf_field(ctx)}
+    {field('主题', 'subject', '', required=True, placeholder='一句话描述问题')}
+    {field('分类', 'category', '技术', options=[('技术', '技术问题'), ('财务', '账单/退款'), ('销售', '售前咨询'), ('其他', '其他')])}
+    {field('详细描述', 'body', '', type='textarea', required=True, placeholder='请附上实例编号、错误信息、复现步骤')}
+    <button class="btn btn-primary" type="submit">提交工单</button>
+  </form>
+</section>
+<section class="panel"><h3>我的工单</h3>{table(['主题', '分类', '状态', '更新时间'], rows, '暂无工单')}</section>
+</div></div>"""
+    return _ok(ctx, "工单", body, wide=True)
+
+
+def user_ticket_create(ctx):
+    store = ctx["store"]
+    subject = (ctx["form"].get("subject") or "").strip()
+    body_text = (ctx["form"].get("body") or "").strip()
+    if not subject or not body_text:
+        return redirect_with(store, "/user/tickets", "danger", "主题和描述都要填")
+    ticket = store.ticket_create(ctx["user"]["id"], subject, ctx["form"].get("category") or "技术", body_text)
+    store.audit(ctx["user"]["id"], "ticket_create", ticket["ticket_no"], subject, ctx["ip"])
+    return redirect_with(store, "/user/tickets/%d" % ticket["id"], "ok", "工单已提交")
+
+
+def user_ticket_detail(ctx):
+    store = ctx["store"]
+    ticket = store.ticket_by_id(core.safe_int(ctx["params"]["tid"]))
+    if not ticket or ticket["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "工单不存在", "", 404)
+    messages = store.ticket_messages(ticket["id"])
+    thread = "".join(
+        f'<div class="msg {"msg-staff" if m["is_staff"] else ""}">'
+        f'<div class="msg-head"><b>{core.esc("客服" if m["is_staff"] else (m.get("name") or m.get("email") or "我"))}</b>'
+        f'<span class="muted small">{core.fmt_time(m["created_at"])}</span></div>'
+        f'<p class="pre-line">{core.esc(m["body"])}</p></div>' for m in messages)
+    body = f"""
+{breadcrumb([('用户中心', '/user'), ('工单', '/user/tickets'), (ticket['ticket_no'], '')])}
+<section class="panel">
+  <div class="panel-head"><h1>{core.esc(ticket['subject'])}</h1>{status_pill(ticket['status'])}</div>
+  <div class="thread">{thread}</div>
+  {'' if ticket['status'] == 'closed' else f'''
+  <form method="post" action="/user/tickets/{ticket['id']}/reply">
+    {csrf_field(ctx)}
+    {field('回复', 'body', '', type='textarea', required=True, placeholder='补充信息或追问')}
+    <div class="btn-row">
+      <button class="btn btn-primary" type="submit">发送</button>
+      <button class="btn btn-ghost" type="submit" formaction="/user/tickets/{ticket['id']}/close">关闭工单</button>
+    </div>
+  </form>'''}
+</section>"""
+    return _ok(ctx, ticket["subject"], body)
+
+
+def user_ticket_reply(ctx):
+    store = ctx["store"]
+    tid = core.safe_int(ctx["params"]["tid"])
+    ticket = store.ticket_by_id(tid)
+    if not ticket or ticket["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "工单不存在", "", 404)
+    body_text = (ctx["form"].get("body") or "").strip()
+    if body_text:
+        store.ticket_reply(tid, ctx["user"]["id"], body_text, 0)
+    return redirect_with(store, "/user/tickets/%d" % tid, "ok", "已发送")
+
+
+def user_ticket_close(ctx):
+    store = ctx["store"]
+    tid = core.safe_int(ctx["params"]["tid"])
+    ticket = store.ticket_by_id(tid)
+    if ticket and ticket["user_id"] == ctx["user"]["id"]:
+        store.ticket_close(tid)
+    return redirect_with(store, "/user/tickets/%d" % tid, "ok", "工单已关闭")
+
+
+def user_invite(ctx):
+    store = ctx["store"]
+    user = ctx["user"]
+    invited = store.q("SELECT id, email, name, created_at FROM users WHERE invited_by=? ORDER BY id DESC", (user["id"],))
+    bonus = store.get_int("invite_bonus_cents", 500)
+    root = (ctx["settings"].get("site_url") or "").rstrip("/")
+    link = "%s/register?invite=%s" % (root, user.get("invite_code") or "")
+    rows = [f"<td>{core.esc(i.get('name') or i.get('email') or ('用户%d' % i['id']))}</td>"
+            f"<td>{core.fmt_time(i['created_at'], '%Y-%m-%d')}</td><td>¥{money(bonus)}</td>" for i in invited]
+    body = f"""<div class="dash">{_user_nav('invite')}<div class="dash-main">
+<div class="page-head"><h1>邀请返利</h1><p class="muted">每邀请一位新用户注册，你获得 ¥{money(bonus)} 余额奖励</p></div>
+<section class="panel">
+  <h3>我的邀请码</h3>
+  <div class="invite-box"><code id="invite-code">{core.esc(user.get('invite_code') or '')}</code>
+  <button class="btn btn-sm" onclick="navigator.clipboard.writeText(document.getElementById('invite-code').textContent)">复制邀请码</button></div>
+  <p class="muted small">邀请链接：<span class="mono">{core.esc(link)}</span></p>
+</section>
+<section class="panel"><h3>已邀请 {len(invited)} 人</h3>{table(['用户', '注册时间', '奖励'], rows, '还没有邀请记录')}</section>
+</div></div>"""
+    return _ok(ctx, "邀请返利", body, wide=True)

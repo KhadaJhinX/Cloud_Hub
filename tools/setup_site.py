@@ -1,0 +1,203 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""KJ云主机 初始化配置：
+1) 对齐站点地址与自建易支付商户（Pay_Hub pid=1001）
+2) 上架示例产品与套餐
+3) 把 8006 加入 Pay_Hub 回调白名单
+可重复执行（幂等）。
+"""
+import json
+import os
+import sqlite3
+import time
+
+CLOUD_DB = "/root/Cloud_Hub/data/cloud_hub.db"
+PAY_DB = "/root/Pay_Hub/data/pay_hub.db"
+
+SITE = "https://5.180.98.145:8006"
+EPAY_PUB = "https://5.180.98.145:8004"
+EPAY_API = "http://pay-hub:8003"
+PID = os.environ.get("EPAY_PID", "")
+KEY = os.environ.get("EPAY_KEY", "")
+
+
+def read_merchant():
+    """没传环境变量时，直接从本机 Pay_Hub 的商户表取第一个启用商户。"""
+    try:
+        c = sqlite3.connect("file:%s?mode=ro" % PAY_DB, uri=True)
+        row = c.execute(
+            "SELECT pid, key FROM merchants WHERE status='active' ORDER BY id LIMIT 1"
+        ).fetchone()
+        c.close()
+        return (row[0], row[1]) if row else ("", "")
+    except Exception as exc:  # noqa: BLE001
+        print("  ! 读取 Pay_Hub 商户失败：%s" % exc)
+        return ("", "")
+
+
+if not PID or not KEY:
+    _p, _k = read_merchant()
+    PID = PID or _p
+    KEY = KEY or _k
+if not PID or not KEY:
+    raise SystemExit("未拿到商户 pid/key：请在 Pay_Hub 后台建商户，或用 EPAY_PID/EPAY_KEY 环境变量传入")
+
+now = int(time.time())
+
+# ---------------------------------------------------------------- 设置 ---
+cloud = sqlite3.connect(CLOUD_DB)
+cloud.row_factory = sqlite3.Row
+
+WANT = {
+    "site_name": "KJ云主机",
+    "site_url": SITE,
+    "site_tagline": "香港 CN2 / 国内 BGP 云服务器，分钟级交付",
+    "epay_url": EPAY_PUB,
+    "epay_api_url": EPAY_API,
+    "epay_pid": PID,
+    "epay_key": KEY,
+    "epay_alipay": "1",
+    "epay_wxpay": "1",
+    "epay_qqpay": "0",
+    "epay_unionpay": "0",
+    "auto_provision": "1",
+    "order_expire_minutes": "120",
+    "invite_bonus_cents": "500",
+    "balance_pay_enabled": "1",
+    "contact_qq": "1679760715",
+    "contact_email": "1679760715@qq.com",
+    "notice": "新站上线，首月 8 折；开通后 24 小时内不满意可提交工单退款。",
+}
+
+have = {r["key"] for r in cloud.execute("select key from settings")}
+added, updated = [], []
+for k, v in WANT.items():
+    if k in have:
+        cloud.execute("update settings set value=? where key=?", (v, k))
+        updated.append(k)
+    else:
+        cloud.execute("insert into settings(key,value) values(?,?)", (k, v))
+        added.append(k)
+cloud.commit()
+print("[设置] 新增 %d 项: %s" % (len(added), ", ".join(added) or "-"))
+print("[设置] 更新 %d 项: %s" % (len(updated), ", ".join(updated) or "-"))
+
+# ---------------------------------------------------------------- 产品 ---
+PRODUCTS = [
+    dict(
+        code="hk-cn2",
+        name="香港 CN2 云服务器",
+        category="cloud",
+        tagline="三网 CN2 GIA 直连，免备案，建站/中转首选",
+        description=(
+            "香港机房 KVM 全虚拟化，三网 CN2 GIA 回程，中国大陆平均延迟 30~50ms。\n"
+            "免备案即开即用，支持 Windows / Linux 一键重装，独立 IPv4，"
+            "不限流量套餐可选。适合外贸建站、跨境加速、游戏联机与开发测试。"
+        ),
+        icon="globe",
+        features=json.dumps(
+            ["三网 CN2 GIA 直连", "免备案 · 分钟级交付", "KVM 全虚拟化 · 独立 IP",
+             "Windows/Linux 一键重装", "7×24 工单支持"], ensure_ascii=False),
+        sort=10,
+    ),
+    dict(
+        code="cn-bgp",
+        name="国内 BGP 高防云服务器",
+        category="cloud",
+        tagline="多线 BGP 智能调度，100G 防御，低延迟高可用",
+        description=(
+            "国内多线 BGP 机房，电信/联通/移动智能选路，全国平均延迟 < 40ms。\n"
+            "标配 100Gbps DDoS 清洗，适合已备案站点、小程序后端、API 服务与内网穿透。\n"
+            "支持快照备份与弹性升配，按月起售。"
+        ),
+        icon="shield",
+        features=json.dumps(
+            ["多线 BGP 智能选路", "100G DDoS 高防", "已备案域名可绑定",
+             "快照备份 · 弹性升配", "独立 IPv4"], ensure_ascii=False),
+        sort=20,
+    ),
+]
+
+PLANS = [
+    # (product_code, name, cpu, mem_mb, disk_gb, bw_mbps, traffic_gb, region, m, q, y, stock, sort)
+    ("hk-cn2", "入门型 2核2G", 2, 2048, 40, 10, 1024, "香港 CN2", 2900, 7900, 29000, 20, 10),
+    ("hk-cn2", "进阶型 4核4G", 4, 4096, 80, 20, 2048, "香港 CN2", 5900, 15900, 59000, 12, 20),
+    ("hk-cn2", "性能型 8核8G", 8, 8192, 160, 30, 3072, "香港 CN2", 11900, 32900, 119000, 6, 30),
+    ("cn-bgp", "标准型 2核4G", 2, 4096, 60, 20, 1024, "国内 BGP", 4900, 13500, 49000, 15, 10),
+    ("cn-bgp", "商务型 4核8G", 4, 8192, 120, 30, 2048, "国内 BGP", 9900, 27500, 99000, 8, 20),
+]
+
+OS_LIST = json.dumps(
+    ["CentOS 7.9", "Debian 12", "Ubuntu 22.04", "AlmaLinux 9",
+     "Windows Server 2019", "Windows Server 2022"], ensure_ascii=False)
+
+p_added = 0
+for p in PRODUCTS:
+    row = cloud.execute("select id from products where code=?", (p["code"],)).fetchone()
+    if row:
+        pid_ = row["id"]
+    else:
+        cur = cloud.execute(
+            "insert into products(code,name,category,tagline,description,icon,features,status,sort,created_at)"
+            " values(?,?,?,?,?,?,?,'active',?,?)",
+            (p["code"], p["name"], p["category"], p["tagline"], p["description"],
+             p["icon"], p["features"], p["sort"], now))
+        pid_ = cur.lastrowid
+        p_added += 1
+    for (pc, name, cpu, mem, disk, bw, tf, region, m, q, y, stock, sort) in PLANS:
+        if pc != p["code"]:
+            continue
+        ex = cloud.execute(
+            "select id from plans where product_id=? and name=?", (pid_, name)).fetchone()
+        if ex:
+            continue
+        cloud.execute(
+            "insert into plans(product_id,name,cpu,memory_mb,disk_gb,bandwidth_mbps,traffic_gb,"
+            "region,price_month_cents,price_quarter_cents,price_year_cents,stock,os_list,"
+            "status,sort,created_at) values(?,?,?,?,?,?,?,?,?,?,?,?,?,'active',?,?)",
+            (pid_, name, cpu, mem, disk, bw, tf, region, m, q, y, stock, OS_LIST, sort, now))
+cloud.commit()
+print("[产品] 新增 %d 个产品；产品总数 %d，套餐总数 %d" % (
+    p_added,
+    cloud.execute("select count(*) from products").fetchone()[0],
+    cloud.execute("select count(*) from plans").fetchone()[0]))
+
+# ------------------------------------------------------- 回调白名单 ---
+pay = sqlite3.connect(PAY_DB)
+row = pay.execute("select value from settings where key='notify_whitelist'").fetchone()
+cur_wl = (row[0] if row else "") or ""
+items = [x.strip() for x in cur_wl.split(",") if x.strip()]
+for host in ("5.180.98.145:8006",):
+    if host not in items:
+        items.append(host)
+new_wl = ",".join(items)
+if row:
+    pay.execute("update settings set value=? where key='notify_whitelist'", (new_wl,))
+else:
+    pay.execute("insert into settings(key,value) values('notify_whitelist',?)", (new_wl,))
+pay.commit()
+print("[白名单] %s" % new_wl)
+
+# ---------------------------------------------------------------- 复核 ---
+print("\n=== 当前站点设置 ===")
+for r in cloud.execute("select key,value from settings where key in "
+                       "('site_name','site_url','epay_url','epay_api_url','epay_pid','epay_key',"
+                       "'epay_alipay','epay_wxpay','auto_provision','balance_pay_enabled') "
+                       "order by key"):
+    v = r["value"]
+    if r["key"] == "epay_key":
+        v = v[:8] + "…"
+    print("  %-22s = %s" % (r["key"], v))
+
+print("\n=== 在售套餐 ===")
+for r in cloud.execute(
+        "select p.code, pl.name, pl.cpu, pl.memory_mb, pl.disk_gb, pl.price_month_cents, pl.stock "
+        "from plans pl join products p on p.id=pl.product_id "
+        "where pl.status='active' and p.status='active' order by p.sort, pl.sort"):
+    print("  %-8s %-14s %dC/%dM/%dG  ¥%d/月  库存%d" % (
+        r["code"], r["name"], r["cpu"], r["memory_mb"], r["disk_gb"],
+        r["price_month_cents"] // 100, r["stock"]))
+
+cloud.close()
+pay.close()
+print("\nOK")

@@ -1,0 +1,56 @@
+services:
+  cloud-hub:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: cloud-hub:latest
+    container_name: cloud-hub
+    restart: unless-stopped
+    user: "10001:10001"
+    environment:
+      TZ: Asia/Shanghai
+      HOST: 0.0.0.0
+      PORT: "8006"
+      DATA_DIR: /app/data
+      WEB_ROOT: /app/web
+      MAINTENANCE_INTERVAL: "300"
+      # 首次启动初始化管理员密码；留空则随机生成并写入 data/INITIAL_ADMIN_PASSWORD.txt
+      CLOUD_HUB_ADMIN_PASSWORD: ${CLOUD_HUB_ADMIN_PASSWORD:-}
+    ports:
+      # 只绑本机回环的 18006 便于排障；公网入口统一由 token-hub-proxy 反代到 8448
+      # （因为 8006 这个宿主端口由代理容器占用，直接映射会冲突）
+      - "127.0.0.1:18006:8006"
+    volumes:
+      - ./data:/app/data
+    networks:
+      - default
+      - paynet
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    mem_limit: 320m
+    cpus: 0.6
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    healthcheck:
+      test:
+        - CMD
+        - python3
+        - -c
+        - import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8006/api/health', timeout=3).status==200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+networks:
+  default:
+    name: cloud_hub_default
+  # 复用易支付网关所在网络，容器内可直接访问 http://pay-hub:8003
+  paynet:
+    name: pay_hub_default
+    external: true

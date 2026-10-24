@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+*.db
+*.db-wal
+*.db-shm
+*.log
+data/
+.git/
+.gitignore
+*.bak
+*.bak.*
+README.md
+deploy_cloud_hub.sh

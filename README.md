@@ -1,0 +1,462 @@
+# KJ云主机 · Cloud_Hub
+
+一套**自带商城 + 用户中心 + 后台管理 + 上游对接 + 易支付收款**的云服务器（VPS）销售系统。
+
+纯 Python 3 标准库 + SQLite + 原生前端，**零第三方依赖**，镜像约 60 MB，内存占用 40 MB 级，
+单核 1.8 G 的小机器也能跑得很轻松。
+
+- 端口：`8006`（容器内），对外由 nginx 反代到 `https://<IP>:8006`
+- 品牌名、价格、套餐、文案全部在后台可改，不用动代码
+- 收款直接对接同机的 **Pay_Hub（KJ云支付）** 易支付网关，不用申请任何第三方支付账号
+
+---
+
+## 一、它有什么
+
+### 前台（客户看到的部分）
+
+| 页面 | 路径 | 说明 |
+|---|---|---|
+| 首页 | `/` | Hero 区、热门套餐卡片、公告、四大卖点 |
+| 产品列表 | `/products` | 按产品分组展示全部套餐（配置/价格/库存） |
+| 产品详情 | `/p/<code>` | 套餐对照表 + FAQ |
+| 下单确认 | `/order/new?plan=<id>` | 选周期（1/3/6/12 月）、选系统、填主机名、用优惠码 |
+| 收银台 | `/pay/<订单号>` | 余额支付 + 支付宝/微信/QQ/云闪付（易支付） |
+| 订单详情 | `/order/<订单号>` | 金额、状态、开通进度四步条 |
+| 公告 / 帮助 | `/announcements`、`/help` | 帮助含服务条款 |
+| 注册 / 登录 | `/register`、`/login` | 支持邀请码，邀请人得余额返利 |
+| 用户中心 | `/user` | 概览、我的云主机、订单、余额流水、工单、邀请 |
+
+用户中心可**自助**：开关机、重启、重装系统（选系统镜像）、续费、查看 IP/初始密码/流量、提交工单。
+
+### 后台（你作为老板用的）
+
+`/admin` 登录后：
+
+- **仪表盘**：今日/本月营收、订单数、云主机数、用户数、待开通、待处理工单、7 日营收柱状图
+- **订单**：筛选/搜索/分页、手动标记已付、重新触发开通、关闭订单
+- **云主机**：开机/关机/重启/重装/续费/同步/销毁，查看所属上游与上游实例 ID
+- **用户**：搜索、编辑、改余额（正负）、重置密码、拉黑
+- **产品 & 套餐**：增删改，套餐含 CPU/内存/硬盘/带宽/流量/月季年三档价/库存/系统列表/绑定节点
+- **节点（上游）**：7 种驱动，一键测试连通性
+- **优惠券**：满减 / 折扣，限次数、限单人、限时段
+- **工单**：对话式回复
+- **公告 / 系统设置 / 操作日志 / 数据备份**
+
+### 支付对接细节（重要）
+
+### 签名风格 `epay_sign_style`
+
+彩虹易支付标准是 `待签串 + "&key=" + 密钥` 再取 MD5。但本机 **Pay_Hub 的实际实现是 `待签串 + 密钥`（没有 `&key=`）**，
+见 `Pay_Hub/app/core.py:207 sign_string()`。所以：
+
+| 值 | 待签串拼法 | 适用 |
+|---|---|---|
+| `standard` | `a=1&b=2&key=你的密钥` | 标准彩虹易支付网关 |
+| `legacy` | `a=1&b=2你的密钥` | **本机 Pay_Hub（默认部署已设为 legacy）** |
+
+`epay_verify` 对回调同时试两种风格 × 大小写，任意一种匹配即通过，所以换网关不会把回调验签弄坏。
+改法：后台「系统设置 → 支付」把 `epay_sign_style` 改成对应值，或用 SQL 改 `settings` 表。
+
+### 主动查单 `/pay/<订单号>/check`
+
+收银台有「我已完成支付，刷新状态」按钮，走 `POST /pay/<no>/check` → `EpayClient.query()` 打网关
+`/api.php?act=query`。用途：
+
+- 支付宝当面付有异步回调，正常情况下网关自己会回调 `/epay/notify` 自动入账；
+- **微信/QQ/银联静态收款码没有异步回调**，只能靠买家点这个按钮触发查单，或管理员在 Pay_Hub 后台人工确认。
+
+查单只有在网关明确返回 `status=1` 或 `trade_status=TRADE_SUCCESS/TRADE_FINISHED` 时才入账，**不会误判未付款订单**。
+
+### 回调地址
+
+订单创建时传给网关的地址由 `site_url` 拼出来：
+
+```
+notify_url = <site_url>/epay/notify     服务端异步通知（已加入 CSRF 豁免）
+return_url = <site_url>/epay/return     买家付完跳回
+```
+
+Pay_Hub 后台「系统设置 → 回调白名单」必须包含本站 host:port（部署脚本已自动追加 `5.180.98.145:8006`）。
+
+## 上游对接（7 种驱动）
+
+| 驱动 id | 适用 | 说明 |
+|---|---|---|
+| `manual` | 默认 | 不调任何 API，订单转「已支付待开通」，你在后台人工开机器后填 IP/密码。**没有上游也能开张做生意** |
+| `generic_http` | 任意 REST API | 用 JSON 模板配置 create/power/reinstall/query/destroy 五个动作，支持 header/bearer/basic/query 四种鉴权 |
+| `proxmox` | 自建 PVE | LXC / QEMU 建机、开关机、重装、查 IP 与流量（API Token 或用户名密码） |
+| `pterodactyl` | 游戏面板 | `/api/application/servers` 建服与电源控制 |
+| `virtualizor` | 常规 VPS 面板 | `act=addvs/start/stop/reboot/rebuild/delete` |
+| `aliyun` | 阿里云 ECS | RPC 签名，`RunInstances` 等全套 |
+| `tencent` | 腾讯云 CVM | TC3-HMAC-SHA256 签名，全套 |
+| `baishouqijia` | 0168 类分销 | 预设模板，填上游接口地址与密钥即可 |
+
+**驱动是可插拔的**：`app/drivers/` 下新建一个 `.py`，继承 `BaseDriver` 实现 7 个方法，重启即生效，
+后台节点页的下拉框会自动出现它。详见第七节。
+
+---
+
+## 二、5 分钟部署
+
+### 2.1 前置条件
+
+- 一台 Linux（CentOS / Debian / Ubuntu 都行），已装 Docker
+- 同机已在跑 **Pay_Hub**（易支付），容器名 `pay-hub`，在 Docker 网络 `pay_hub_default` 内
+- 已有一个 nginx 反向代理容器（本机是 `token-hub-proxy`），负责证书与对外端口
+
+### 2.2 上传代码
+
+```bash
+# 本地
+scp -O -r Cloud_Hub root@5.180.98.145:/root/
+
+# 或服务器上直接 git clone 你的仓库
+```
+
+### 2.3 启动
+
+```bash
+cd /root/Cloud_Hub
+mkdir -p data
+docker compose up -d --build
+docker compose logs -f --tail=50
+```
+
+首次启动会打印：
+
+```
+==================================================================
+KJ云主机 v1.0.0 启动中…
+数据目录 : /app/data
+监听     : http://0.0.0.0:8006
+站点名称 : KJ云主机
+易支付   : https://5.180.98.145:8004 (id=-, 密钥未配置)
+==================================================================
+```
+
+管理员账号：`admin@kj.local`
+初始密码：`cat data/INITIAL_ADMIN_PASSWORD.txt`
+（也可以用环境变量 `CLOUD_HUB_ADMIN_PASSWORD` 指定）
+
+> 登录后**第一件事**：改密码、改站点名称、配支付。
+
+### 2.4 接入 nginx 反代（对外 https）
+
+本机沿用 `token-hub-proxy` 的 `*.inc` 范式：
+
+1）把 `cloud-hub` 容器接进代理所在网络（如果代理不在 `cloud_hub_default` 里）：
+
+```bash
+docker network connect cloud_hub_default token-hub-proxy
+```
+
+2）新建 `/root/Token_Hub/proxy/cloud.inc`：
+
+```nginx
+location / {
+    set $cloud http://cloud-hub:8006;
+    proxy_pass $cloud;
+    proxy_http_version 1.1;
+    proxy_set_header Host              $http_host;
+    proxy_set_header X-Real-IP         $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto https;
+    proxy_connect_timeout 15s;
+    proxy_send_timeout    120s;
+    proxy_read_timeout    120s;
+}
+```
+
+3）在 `default.conf` 里加一个 server 块（端口 `8448`，与 8006 对应）：
+
+```nginx
+server {
+    listen 8448 ssl;
+    http2 on;
+    client_max_body_size 32m;
+
+    ssl_certificate     /tls/ip.crt;
+    ssl_certificate_key /tls/ip.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    ssl_session_cache   shared:ssl:10m;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header X-Content-Type-Options    "nosniff" always;
+    add_header X-Frame-Options           "SAMEORIGIN" always;
+    add_header Referrer-Policy           "strict-origin-when-cross-origin" always;
+
+    resolver 127.0.0.11 valid=10s ipv6=off;
+    include /etc/nginx/conf.d/cloud.inc;
+}
+```
+
+4）给 `token-hub-proxy` 加 `8006 → 8448` 端口映射并重载：
+
+```bash
+cd /root/Token_Hub
+# 在 docker-compose.yml 的 proxy 服务 ports 里加一行：  - "8006:8448"
+docker compose up -d proxy      # 或 docker compose up -d
+docker exec token-hub-proxy nginx -t && docker exec token-hub-proxy nginx -s reload
+```
+
+现在访问 `https://5.180.98.145:8006/` 就是商城了。
+
+> 一键脚本：`bash deploy_cloud_hub.sh`（会做 2.3 + 2.4 的检查与配置，见脚本内注释）
+
+### 2.5 配支付（关键，否则只能余额付款）
+
+1. 打开 `https://5.180.98.145:8004/` 进 Pay_Hub 后台，**商户管理**里新建/查看商户，记下：
+   - 商户 ID（`pid`，一串数字）
+   - 商户密钥（`key`，32 位）
+   - 把 **异步通知白名单 / 站点地址** 加上 `https://5.180.98.145:8006`
+2. 打开 `https://5.180.98.145:8006/admin/settings`，填「支付」分组：
+
+| 配置项 | 值 |
+|---|---|
+| 易支付站点地址（浏览器跳转用） | `https://5.180.98.145:8004` |
+| 易支付接口地址（服务端查单用） | `http://pay-hub:8003` |
+| 商户 ID（pid） | 上一步的 pid |
+| 商户密钥（key） | 上一步的 key |
+| 启用支付宝 / 微信 / QQ / 云闪付 | 勾上你要的 |
+
+3. 保存后到商城下一单测试：收银台点「前往支付」→ 跳 Pay_Hub 收银页 → 付 0.01 元 →
+   回调 `/epay/notify` → 订单自动变「已支付」→ 触发开通。
+
+> 服务端查单走内网 `http://pay-hub:8003` 不经公网、不绕 TLS，所以即使 cert 是自签也没问题。
+> 若 Pay_Hub 与 Cloud_Hub 不在同一 Docker 网络，把接口地址改成公网 `https://5.180.98.145:8004` 即可。
+
+### 2.6 建商品、上架
+
+`/admin/products` 新建产品（如「香港 CN2 云服务器」）→ `/admin/plans` 给产品加套餐
+（1核1G20G/10Mbps/月付 19.90 …）→ `/admin/nodes` 配节点并绑定到套餐。
+
+**没有上游时**：节点驱动选 `manual`。客户下单付款后订单停在「已支付」，你在后台
+「云主机 → 新建/编辑」把 IP、账号、密码填进去，客户立刻在用户中心看到。这就是
+「人工开通」流程，全程有短信/工单提示，订单不会卡死，钱照样收。
+
+---
+
+## 三、目录结构
+
+```
+Cloud_Hub/
+├── run.py                    启动入口（信号处理、维护线程）
+├── app/
+│   ├── core.py               时间/金额/编号/密码/MD5 签名/校验工具
+│   ├── store.py              SQLite 数据层（15 张表，WAL + 写锁）
+│   ├── payments.py           易支付客户端（下单/验签/查单）
+│   ├── provision.py          开通队列（后台线程）+ 到期处理
+│   ├── webapp.py             路由表 + HTTP Handler（CSRF/静态/取用户）
+│   ├── views_common.py       HTML 组件（布局/表格/表单/徽章/提示）
+│   ├── views_shop.py         前台全部页面
+│   ├── views_admin.py        后台全部页面 + API
+│   └── drivers/
+│       ├── base.py           BaseDriver 抽象 + 注册表
+│       ├── builtin.py        manual / generic_http
+│       ├── integrations.py   proxmox / pterodactyl / virtualizor
+│       └── clouds.py         aliyun / tencent / baishouqijia
+├── web/static/{shop.css,admin.css,app.js}
+├── data/                     ← 运行时生成：cloud_hub.db / 日志 / 备份
+├── Dockerfile
+├── docker-compose.yml
+├── deploy_cloud_hub.sh      首次部署（建目录/构建/起容器/查健康/打印初始密码）
+├── tools/
+│   ├── setup_site.py        初始化站点（站点地址、支付商户、示例产品套餐、回调白名单），幂等
+│   └── update.sh            更新上线（编译→构建→重启→等健康→确认签名风格）
+└── README.md
+```
+
+数据库只有 `data/cloud_hub.db` 一个文件，备份就是 `docker compose exec cloud-hub cp`
+或者直接拷走（WAL 模式下建议用后台「立即备份」，会生成一致性快照到 `data/backups/`）。
+
+---
+
+## 四、配置项全表
+
+后台 `/admin/settings` 分组：
+
+| 键 | 默认 | 说明 |
+|---|---|---|
+| `site_name` | KJ云主机 | 站点名称，标题栏/页脚 |
+| `site_url` | `https://5.180.98.145:8006` | 站点公网地址，**拼回调地址用，必须准确** |
+| `site_notice` | 注册即享新人优惠… | 首页副标题 |
+| `register_enabled` | 1 | 是否开放注册 |
+| `order_expire_minutes` | 120 | 未支付订单自动关闭时间 |
+| `invite_bonus_cents` | 500 | 邀请一人返利（分） |
+| `auto_provision` | 1 | 支付后是否自动调上游开通 |
+| `default_node_id` | 空 | 套餐未绑节点时的兜底节点 |
+| `epay_url` | `https://5.180.98.145:8004` | 易支付站点地址（浏览器跳转） |
+| `epay_api_url` | `http://pay-hub:8003` | 易支付接口地址（服务端） |
+| `epay_pid` / `epay_key` | 空 | 商户号 / 商户密钥 |
+| `epay_sign_style` | `standard` | 签名风格。**本机 Pay_Hub 必须设 `legacy`**（见下节） |
+| `epay_alipay/wxpay/qqpay/unionpay` | 1 | 各通道开关 |
+| `manual_pay_text` | 空 | 收银台「人工付款」提示（有微信收款码时可写提示语） |
+| `tos` | 内置文本 | 服务条款 |
+
+直接改数据库也行：
+
+```bash
+docker compose exec cloud-hub python3 -c "
+import sqlite3; c=sqlite3.connect('/app/data/cloud_hub.db')
+c.execute(\"UPDATE settings SET value=? WHERE key='site_name'\", ('我的云',''))
+c.commit()"
+```
+
+---
+
+## 五、日常运维
+
+```bash
+docker compose ps
+docker compose logs -f --tail=100
+docker compose restart cloud-hub
+
+# 升级代码后
+docker compose up -d --build
+
+# 手动备份
+docker compose exec cloud-hub python3 -c "from app.store import Store; print(Store().backup_if_needed(force=True))"
+# 或者直接拷文件
+cp data/cloud_hub.db data/backups/manual-$(date +%F).db
+```
+
+**资源**：`mem_limit 320m` / `cpus 0.6` / `cap_drop ALL` / `no-new-privileges`，
+在 2 核 1.8 G 的机器上与另外 6 个容器共存无压力（实测常驻 ~45 MB）。
+
+**健康检查**：`GET /api/health` → `{"ok": true, "version": "1.0.0", ...}`
+
+**维护线程**每 5 分钟做三件事：关超时订单、处理到期实例（到期→暂停，超 7 天→销毁）、每日备份（保留 7 份）。
+
+---
+
+## 六、改动指引（你大概率要动的几处）
+
+| 想改什么 | 改哪里 |
+|---|---|
+| 首页大标题 / 卖点 | `app/views_shop.py` 的 `home()` |
+| 颜色主题 | `web/static/shop.css` 顶部 `:root` 变量 |
+| 加一个前台页面 | `views_shop.py` 写 handler → `webapp.py` 的 `_register_routes()` 加一行 |
+| 加一种支付方式 | `app/payments.py` 加分支，或直接把 `manual_pay_text` 写成微信收款码流程 |
+| 加一个上游 | 见下节 |
+| 改开通逻辑（比如要等审核） | `app/provision.py` 的 `provision()` |
+| 改状态文案 | `app/views_common.py` 的 `STATUS_MAP` |
+
+### 加一个上游驱动（三步）
+
+**1)** `app/drivers/myprovider.py`
+
+```python
+from .base import BaseDriver
+
+class MyProviderDriver(BaseDriver):
+    driver_id = "myprovider"
+    label = "我的上游"
+    fields = [("api_base", "接口地址", ""), ("api_key", "API 密钥", "")]
+
+    def test(self):
+        r = self.json_request("GET", self.node["api_base"] + "/ping",
+                              headers={"X-Key": self.node["api_key"]})
+        return bool(r.get("ok")), str(r)[:200]
+
+    def create(self, plan, order, service):
+        r = self.json_request("POST", self.node["api_base"] + "/vps", {
+            "cpu": plan["cpu"], "ram": plan["memory_mb"],
+            "disk": plan["disk_gb"], "os": self.os_image(plan.get("os_name")),
+            "label": service["name"],
+        }, headers={"X-Key": self.node["api_key"]})
+        if not r.get("id"):
+            return {"ok": False, "msg": "上游返回异常: %s" % r}
+        return {"ok": True, "upstream_id": str(r["id"]),
+                "ip": r.get("ip", ""), "login_user": "root",
+                "login_pass": r.get("password", ""), "msg": "已创建"}
+
+    def power(self, service, action):       # start / stop / reboot
+        return self.json_request("POST", "%s/vps/%s/%s" % (
+            self.node["api_base"], service["upstream_id"], action),
+            headers={"X-Key": self.node["api_key"]}) is not None, action
+
+    def reinstall(self, service, os_name):
+        ok = self.json_request("POST", "%s/vps/%s/rebuild" % (
+            self.node["api_base"], service["upstream_id"]),
+            {"os": self.os_image(os_name)},
+            headers={"X-Key": self.node["api_key"]}) is not None
+        return ok, "已提交重装"
+
+    def query(self, service):
+        r = self.json_request("GET", "%s/vps/%s" % (self.node["api_base"], service["upstream_id"]),
+                              headers={"X-Key": self.node["api_key"]})
+        return {"ok": True, "ip": r.get("ip"), "status": r.get("state"),
+                "used_traffic_gb": r.get("traffic_gb", 0)}
+
+    def renew(self, service, months):
+        return True, "上游续费已提交"
+
+    def destroy(self, service):
+        ok = self.json_request("DELETE", "%s/vps/%s" % (
+            self.node["api_base"], service["upstream_id"]),
+            headers={"X-Key": self.node["api_key"]}) is not None
+        return ok, "已销毁"
+```
+
+**2)** `app/drivers/__init__.py` 里导入模块（或让 `_registry()` 扫到即可）。
+
+**3)** 重启容器，后台「节点」页驱动下拉就会出现「我的上游」，填接口地址与密钥，点「测试连接」。
+
+### 不想写代码？用 `generic_http` 驱动
+
+节点里选 `generic_http`，把五个动作写成 JSON 模板即可，例如创建：
+
+```json
+{
+  "url": "{api_base}/api/vps/create",
+  "method": "POST",
+  "headers": {"Authorization": "Bearer {api_key}"},
+  "body": {"cpu": "{cpu}", "memory": "{memory_mb}", "disk": "{disk_gb}",
+           "os": "{os_image}", "name": "{service_name}", "region": "{region}"},
+  "pick_id": "data.id",
+  "pick_ip": "data.ip",
+  "pick_pass": "data.root_password"
+}
+```
+
+模板变量：`{api_base}` `{api_key}` `{cpu}` `{memory_mb}` `{disk_gb}` `{bandwidth_mbps}`
+`{traffic_gb}` `{region}` `{os_image}` `{service_name}` `{service_no}` `{upstream_id}`
+`{months}` `{order_no}`。
+
+---
+
+## 七、安全说明
+
+- 密码 `PBKDF2-HMAC-SHA256 / 12 万轮 / 随机盐`，不存明文
+- 会话 Cookie `HttpOnly + SameSite=Lax`，`admin` 用独立 Cookie `asid`，与前台会话隔离
+- 所有 POST 强制 CSRF Token（表单 `_csrf` 或头 `X-CSRF-Token`）
+- 所有 SQL 走参数化，无拼接
+- 容器内以 uid `10001` 运行、`cap_drop ALL`、`no-new-privileges`、不映射公网端口
+- 易支付回调验签用 `hmac.compare_digest`，并且**二次校验金额**（低于订单金额直接拒）
+
+建议额外做：给 `/admin` 加 IP 白名单或 basic auth（nginx 层），后台密码用 16 位以上。
+
+---
+
+## 八、常见问题
+
+**Q：支付回来了但订单还是「待支付」？**
+A：①`site_url` 配错（回调地址拼错）②Pay_Hub 商户后台的「异步通知白名单」没加 `https://<IP>:8006`
+③容器访问不到 `pay-hub:8003`（`docker network inspect pay_hub_default` 看两个容器是否都在）。
+看 `docker compose logs cloud-hub | grep 易支付` 有回调记录就说明通了。
+
+**Q：支付成功了但机器没开？**
+A：套餐没绑节点、节点驱动是 `manual`、或上游 API 报错。订单详情页会显示 `error_msg`，
+后台订单页有「重新触发开通」按钮。
+
+**Q：能不能不装 Pay_Hub，直接接官方支付宝/微信？**
+A：能，`app/payments.py` 是独立模块，照着 `EpayClient` 的接口写一个 `AlipayClient`
+（同样的 `configured/methods/build_submit/verify`）替换 `ctx["epay"]` 即可，别处不用动。
+
+**Q：想加 KYC、实名、发票？**
+A：都在 `users` 表加字段 + 后台加一个页面，30 行代码的事，改完重启即可。
+
+---
+
+版本 1.0.0 · 纯标准库 · 可商用可自改

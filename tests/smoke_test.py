@@ -1,0 +1,344 @@
+#!/usr/bin/env python3
+"""端到端冒烟测试：真起一个服务，走完整业务链路。
+
+    python3 tests/smoke_test.py
+
+覆盖：健康检查 → 静态资源 → 注册 → 登录 → 下单 → 余额支付 → 人工开通 →
+      后台登录 → 后台各页 → 保存设置 → 工单 → 404/CSRF 防护。
+
+测试数据写在临时目录，不污染 data/。任何断言失败会打印失败项并以 1 退出。
+"""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+import urllib.parse
+
+BASE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+PORT = int(os.environ.get("SMOKE_PORT", "18076"))
+ADMIN_MAIL = "admin@kj.local"
+ADMIN_PASS = "SmokeTest!2024"
+
+try:  # Windows 控制台默认 GBK，避免 emoji 崩掉
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:  # noqa: BLE001
+    pass
+
+PASS, FAIL = [], []
+
+
+def check(name: str, cond: bool, detail: str = "") -> bool:
+    if cond:
+        PASS.append(name)
+        print("  \033[32m✔\033[0m %s" % name)
+    else:
+        FAIL.append(name + ((" | " + detail) if detail else ""))
+        print("  \033[31m✘\033[0m %s %s" % (name, detail))
+    return cond
+
+
+class Client:
+    """极简 HTTP 客户端：手动管 cookie，不自动跟随 302。"""
+
+    def __init__(self, port: int):
+        self.port = port
+        self.cookies: dict[str, str] = {}
+
+    def req(self, method: str, path: str, form: dict | None = None, headers: dict | None = None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        h = {"User-Agent": "smoke/1.0", "Accept": "*/*"}
+        if self.cookies:
+            h["Cookie"] = "; ".join("%s=%s" % kv for kv in self.cookies.items())
+        body = None
+        if form is not None:
+            body = urllib.parse.urlencode(form)
+            h["Content-Type"] = "application/x-www-form-urlencoded"
+        if headers:
+            h.update(headers)
+        conn.request(method, path, body=body, headers=h)
+        r = conn.getresponse()
+        raw = r.read()
+        status = r.status
+        hdrs = {}
+        for k, v in r.getheaders():
+            hdrs.setdefault(k.lower(), []).append(v)
+        for v in hdrs.get("set-cookie", []):
+            kv = v.split(";")[0]
+            if "=" in kv:
+                name, val = kv.split("=", 1)
+                name, val = name.strip(), val.strip()
+                if val in ("", '""'):
+                    self.cookies.pop(name, None)
+                else:
+                    self.cookies[name] = val
+        conn.close()
+        return status, hdrs, raw.decode("utf-8", "replace")
+
+    def get(self, path: str):
+        return self.req("GET", path)
+
+    def post(self, path: str, form: dict | None = None):
+        form = dict(form or {})
+        form.setdefault("_csrf", self.cookies.get("csrf", ""))
+        return self.req("POST", path, form)
+
+
+def wait_health(port: int, timeout: float = 30.0) -> bool:
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        try:
+            c = Client(port)
+            s, _h, b = c.get("/api/health")
+            if s == 200 and '"ok"' in b:
+                return True
+        except (ConnectionRefusedError, OSError):
+            pass
+        time.sleep(0.4)
+    return False
+
+
+def seed_catalog(db_path: str) -> int:
+    """直接写库塞一个产品和套餐，返回 plan_id。"""
+    con = sqlite3.connect(db_path, timeout=10)
+    now = time.strftime("%Y-%m-%dT%H:%M:%S")
+    try:
+        con.execute("""INSERT INTO products
+            (code,name,category,tagline,description,icon,features,status,sort,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?)""",
+                    ("smoke-hk", "香港 CN2 云服务器", "vps", "三网优化，延迟 30ms",
+                     "测试用产品", "HK", '["CN2 GIA 线路","即时开通","24h 退款"]', "active", 1, now))
+        pid = con.execute("SELECT id FROM products WHERE code='smoke-hk'").fetchone()[0]
+        con.execute("""INSERT INTO plans
+            (product_id,name,cpu,memory_mb,disk_gb,bandwidth_mbps,traffic_gb,region,
+             price_month_cents,price_quarter_cents,price_year_cents,stock,os_list,
+             node_id,status,sort,created_at)
+            VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (pid, "1核1G 入门型", 1, 1024, 20, 10, 500, "香港",
+                     1990, 5700, 19900, 99, "Ubuntu 22.04,Debian 12",
+                     None, "active", 1, now))
+        plan_id = con.execute("SELECT id FROM plans WHERE name='1核1G 入门型'").fetchone()[0]
+        con.commit()
+        return plan_id
+    finally:
+        con.close()
+
+
+def top_up(db_path: str, login: str, cents: int) -> None:
+    con = sqlite3.connect(db_path, timeout=10)
+    try:
+        row = con.execute("SELECT id, balance_cents FROM users WHERE email=? OR phone=?",
+                          (login, login)).fetchone()
+        assert row, "用户不存在: %s" % login
+        uid, bal = row
+        con.execute("UPDATE users SET balance_cents=? WHERE id=?", (bal + cents, uid))
+        con.execute("""INSERT INTO balance_logs (user_id,amount_cents,balance_after,reason,ref,created_at)
+                       VALUES (?,?,?,?,?,?)""",
+                    (uid, cents, bal + cents, "测试充值", "SMOKE", time.strftime("%Y-%m-%dT%H:%M:%S")))
+        con.commit()
+    finally:
+        con.close()
+
+
+def main() -> int:
+    tmp = tempfile.mkdtemp(prefix="cloudhub-smoke-")
+    data_dir = os.path.join(tmp, "data")
+    os.makedirs(os.path.join(data_dir, "backups"), exist_ok=True)
+    env = dict(os.environ)
+    env.update({"PORT": str(PORT), "HOST": "127.0.0.1", "DATA_DIR": data_dir,
+                "WEB_ROOT": os.path.join(BASE, "web"),
+                "CLOUD_HUB_ADMIN_PASSWORD": ADMIN_PASS,
+                "MAINTENANCE_INTERVAL": "3600", "PYTHONUNBUFFERED": "1"})
+    log_path = os.path.join(tmp, "server.log")
+    log = open(log_path, "w", encoding="utf-8")
+    proc = subprocess.Popen([sys.executable, os.path.join(BASE, "run.py")],
+                            cwd=BASE, env=env, stdout=log, stderr=subprocess.STDOUT)
+    db_path = os.path.join(data_dir, "cloud_hub.db")
+
+    try:
+        print("\n\033[36m▶ 0. 启动服务（端口 %d）\033[0m" % PORT)
+        if not check("服务启动并通过 /api/health", wait_health(PORT)):
+            log.flush()
+            print(open(log_path, encoding="utf-8", errors="replace").read()[-4000:])
+            return 1
+
+        c = Client(PORT)
+
+        print("\n\033[36m▶ 1. 公共页面与静态资源\033[0m")
+        s, _h, b = c.get("/api/health")
+        check("/api/health 返回 JSON", s == 200 and '"version"' in b, b[:200])
+        for path, needle in [("/", "KJ云主机"), ("/products", "云服务器"),
+                             ("/help", "帮助中心"), ("/announcements", "公告"),
+                             ("/login", "登录"), ("/register", "注册")]:
+            s, _h, b = c.get(path)
+            check("GET %s → 200 且含「%s」" % (path, needle), s == 200 and needle in b, "status=%s" % s)
+        for asset in ("/static/shop.css", "/static/admin.css", "/static/app.js"):
+            s, h, b = c.get(asset)
+            check("静态 %s → 200 (%d bytes)" % (asset, len(b)), s == 200 and len(b) > 500,
+                  "status=%s" % s)
+        s, _h, b = c.get("/no-such-page-xyz")
+        check("未知路径 → 404", s == 404, "status=%s" % s)
+
+        print("\n\033[36m▶ 2. 注册 / 登录\033[0m")
+        c.get("/register")
+        check("GET /register 下发了 csrf cookie", bool(c.cookies.get("csrf")))
+        login = "smoke%d@example.com" % int(time.time())
+        s, h, b = c.post("/register", {"login": login, "password": "Passw0rd!23",
+                                       "password2": "Passw0rd!23", "name": "冒烟测试",
+                                       "agree": "on"})
+        check("POST /register → 302", s == 302, "status=%s body=%s" % (s, b[:200]))
+        check("注册后拿到 sid 会话", bool(c.cookies.get("sid")))
+        s, _h, b = c.get("/user")
+        check("GET /user → 200 已登录", s == 200 and "冒烟测试" in b, "status=%s" % s)
+        s, _h, b = c.post("/register", {"login": login, "password": "Passw0rd!23",
+                                        "password2": "Passw0rd!23", "agree": "on"})
+        check("重复注册被拒（重定向回注册页）", s == 302, "status=%s" % s)
+
+        s, _h, b = c.get("/logout")
+        s2, _h, b2 = c.get("/user")
+        check("登出后 /user 跳登录", s2 == 302, "status=%s" % s2)
+
+        c.get("/login")
+        s, h, b = c.post("/login", {"login": login, "password": "Passw0rd!23", "next": "/user"})
+        check("POST /login → 302", s == 302, "status=%s" % s)
+        s, _h, b = c.get("/user")
+        check("重新登录成功", s == 200, "status=%s" % s)
+
+        print("\n\033[36m▶ 3. 商品与下单\033[0m")
+        plan_id = seed_catalog(db_path)
+        check("写入测试产品与套餐（plan_id=%d）" % plan_id, plan_id > 0)
+        s, _h, b = c.get("/products")
+        check("前台列表出现新套餐", s == 200 and "1核1G 入门型" in b, "status=%s" % s)
+        s, _h, b = c.get("/p/smoke-hk")
+        check("产品详情页 → 200", s == 200 and "香港 CN2" in b, "status=%s" % s)
+        s, _h, b = c.post("/order/new", {"plan_id": str(plan_id), "months": "1",
+                                         "os_name": "Ubuntu 22.04",
+                                         "hostname": "smoke-01"})
+        loc = _h.get("location", [""])[0]
+        check("POST /order/new → 302 跳收银台", s == 302 and "/pay/" in loc,
+              "status=%s loc=%s" % (s, _h.get("location")))
+        order_no = loc.rsplit("/", 1)[-1]
+        s, _h, b = c.get("/pay/" + order_no)
+        check("收银台 → 200（订单 %s）" % order_no, s == 200 and "收银台" in b, "status=%s" % s)
+
+        print("\n\033[36m▶ 4. 余额支付 → 开通\033[0m")
+        top_up(db_path, login, 5000)
+        s, _h, b = c.post("/pay/" + order_no, {"method": "balance"})
+        check("POST 余额支付 → 302", s == 302, "status=%s body=%s" % (s, b[:300]))
+        con = sqlite3.connect(db_path, timeout=10)
+        row = con.execute("SELECT status,total_cents,pay_method FROM orders WHERE order_no=?",
+                          (order_no,)).fetchone()
+        con.close()
+        check("订单已标记为已支付/已开通（status=%s）" % (row[0] if row else "?"),
+              row is not None and row[0] in ("paid", "active", "provisioning"),
+              "row=%s" % (row,))
+        check("支付方式记录为 balance", bool(row) and row[2] == "balance", "row=%s" % (row,))
+        s, _h, b = c.get("/order/" + order_no)
+        check("订单详情页 → 200", s == 200, "status=%s" % s)
+        s, _h, b = c.get("/user/orders")
+        check("我的订单页含该订单", s == 200 and order_no in b, "status=%s" % s)
+
+        print("\n\033[36m▶ 5. 工单\033[0m")
+        s, _h, b = c.post("/user/tickets", {"subject": "冒烟测试工单",
+                                            "category": "技术", "body": "这是一条测试工单内容"})
+        check("提交工单 → 302", s == 302, "status=%s" % s)
+        con = sqlite3.connect(db_path, timeout=10)
+        trow = con.execute("SELECT id FROM tickets WHERE subject='冒烟测试工单'").fetchone()
+        con.close()
+        check("工单已入库", trow is not None)
+        if trow:
+            s, _h, b = c.get("/user/tickets/%d" % trow[0])
+            check("工单详情页 → 200", s == 200 and "冒烟测试工单" in b, "status=%s" % s)
+
+        print("\n\033[36m▶ 6. CSRF 防护\033[0m")
+        s, _h, b = c.req("POST", "/user/tickets",
+                         {"subject": "x", "body": "y", "_csrf": "wrong-token"})
+        check("错误 CSRF token → 400", s == 400, "status=%s" % s)
+
+        print("\n\033[36m▶ 7. 后台\033[0m")
+        c2 = Client(PORT)
+        s, _h, b = c2.get("/admin")
+        check("未登录访问 /admin → 302 到登录页", s == 302 and "/admin/login" in
+              "".join(_h.get("location", [])), "status=%s" % s)
+        s, _h, b = c2.get("/admin/login")
+        check("GET /admin/login → 200", s == 200 and "管理员" in b or "登录" in b, "status=%s" % s)
+        s, _h, b = c2.post("/admin/login", {"login": ADMIN_MAIL, "password": ADMIN_PASS})
+        check("管理员登录 → 302 且拿到 asid", s == 302 and bool(c2.cookies.get("asid")),
+              "status=%s" % s)
+        pages = [("/admin", "仪表盘"), ("/admin/orders", "订单"), ("/admin/services", "云主机"),
+                 ("/admin/users", "用户"), ("/admin/products", "产品"),
+                 ("/admin/plans", "套餐"), ("/admin/nodes", "节点"),
+                 ("/admin/coupons", "优惠"), ("/admin/tickets", "工单"),
+                 ("/admin/announcements", "公告"), ("/admin/settings", "设置"),
+                 ("/admin/logs", "日志"), ("/admin/backup", "备份")]
+        for path, _needle in pages:
+            s, _h, b = c2.get(path)
+            check("后台 %s → 200 (%d bytes)" % (path, len(b)), s == 200, "status=%s" % s)
+            if s == 200 and ("Traceback" in b or "服务器开小差了" in b):
+                check("后台 %s 无异常堆栈" % path, False, "页面含错误")
+        s, _h, b = c2.get("/admin/orders/" + order_no)
+        check("后台订单详情 → 200", s == 200, "status=%s" % s)
+        s, _h, b = c2.post("/admin/settings", {
+            "site_name": "冒烟云", "site_url": "https://127.0.0.1:%d" % PORT,
+            "register_enabled": "1", "auto_provision": "1",
+            "order_expire_minutes": "120", "invite_bonus_cents": "500",
+        })
+        check("保存系统设置 → 302", s == 302, "status=%s body=%s" % (s, b[:300]))
+        s, _h, b = c2.get("/admin/settings")
+        check("设置已生效（页面含「冒烟云」）", "冒烟云" in b, "status=%s" % s)
+        s, _h, b = c2.get("/api/plans")
+        check("/api/plans 返回 JSON", s == 200 and b.strip().startswith(("{", "[")), b[:120])
+
+        print("\n\033[36m▶ 8. 日志与数据\033[0m")
+        log.flush()
+        logtext = open(log_path, encoding="utf-8", errors="replace").read()
+        check("服务日志无 Traceback", "Traceback" not in logtext,
+              logtext[logtext.find("Traceback"):][:500] if "Traceback" in logtext else "")
+        con = sqlite3.connect(db_path, timeout=10)
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        con.close()
+        need = {"settings", "users", "orders", "services", "plans", "products", "tickets",
+                "ticket_messages", "coupons", "nodes", "announcements", "audit_logs", "balance_logs"}
+        check("数据表齐全（缺 %s）" % (need - tables), need <= tables, str(need - tables))
+        check("无 500 响应", " -> 500 " not in logtext)
+
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        FAIL.append("测试脚本异常")
+    finally:
+        try:
+            proc.terminate()
+            proc.wait(timeout=8)
+        except Exception:  # noqa: BLE001
+            try:
+                proc.kill()
+            except Exception:  # noqa: BLE001
+                pass
+        log.close()
+
+    print("\n" + "=" * 60)
+    print("通过 %d 项，失败 %d 项" % (len(PASS), len(FAIL)))
+    if FAIL:
+        print("\n失败清单：")
+        for f in FAIL:
+            print("  - " + f)
+        print("\n服务日志留在：%s" % log_path)
+        print("数据目录：%s" % data_dir)
+        return 1
+    shutil.rmtree(tmp, ignore_errors=True)
+    print("\033[32m全部通过 ✔\033[0m")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
