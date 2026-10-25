@@ -228,6 +228,13 @@ def nav(ctx: dict, active: str = "") -> str:
 def footer(ctx: dict) -> str:
     settings = ctx.get("settings") or {}
     site = settings.get("site_name") or BRAND
+    user = ctx.get("user") or {}
+    if user:
+        account_links = ('<a href="/user">用户中心</a>'
+                         '<a href="/user/orders">我的订单</a>'
+                         '<a href="/user/balance">账户余额</a>')
+    else:
+        account_links = '<a href="/login">登录</a><a href="/register">注册</a><a href="/user/orders">订单查询</a>'
     contacts = []
     if settings.get("contact_qq"):
         contacts.append("QQ：%s" % core.esc(settings["contact_qq"]))
@@ -244,7 +251,7 @@ def footer(ctx: dict) -> str:
     <div class="footer-cols">
       <div><h4>产品</h4><a href="/products">云服务器</a><a href="/products">高防线路</a><a href="/help">选型指南</a></div>
       <div><h4>支持</h4><a href="/help">帮助中心</a><a href="/user/tickets">提交工单</a><a href="/announcements">服务公告</a></div>
-      <div><h4>账户</h4><a href="/login">登录</a><a href="/register">注册</a><a href="/user/orders">订单查询</a></div>
+      <div><h4>账户</h4>{account_links}</div>
     </div>
   </div>
   <div class="footer-bottom">

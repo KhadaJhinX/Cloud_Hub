@@ -449,6 +449,20 @@ def main() -> int:
         s, _h, b = c2.get("/admin/settings")
         check("\u8bbe\u7f6e\u9875\u542b\u90ae\u4ef6\u9762\u677f", s == 200 and 'name="smtp_host"' in b, "status=%s" % s)
 
+        # 阶段 12：页脚「账户」列跟着登录状态走（登录后不该再出现登录/注册）
+        s, _h, b = c2.get("/")
+        check("\u767b\u5f55\u540e\u9996\u9875\u9875\u811a\u65e0\u300c\u767b\u5f55\u300d\u94fe\u63a5", 'href="/login"' not in b,
+              "len=%d" % len(b))
+        check("\u767b\u5f55\u540e\u9875\u811a\u663e\u793a\u7528\u6237\u4e2d\u5fc3", 'href="/user"' in b, "len=%d" % len(b))
+        s, _h, b = c2.get("/products")
+        check("\u767b\u5f55\u540e\u4ea7\u54c1\u9875\u9875\u811a\u65e0\u767b\u5f55\u94fe\u63a5", 'href="/login"' not in b, "status=%s" % s)
+        c_guest = Client(PORT)
+        s, _h, b = c_guest.get("/")
+        check("\u6e38\u5ba2\u9996\u9875\u9875\u811a\u6709\u767b\u5f55\u4e0e\u6ce8\u518c", 'href="/login"' in b and 'href="/register"' in b,
+              "status=%s" % s)
+        s, _h, b = c_guest.get("/pay/not-exist")
+        check("\u652f\u4ed8\u9875\u9875\u811a\u4e0d\u5f15\u5bfc\u767b\u5f55", 'href="/login"' not in b, "status=%s" % s)
+
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         FAIL.append("测试脚本异常")
