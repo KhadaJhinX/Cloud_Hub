@@ -202,11 +202,17 @@ def nav(ctx: dict, active: str = "") -> str:
         </div>
       </div>"""
     else:
+        # 认证页（找回密码 / 重置密码 / 注册）不再摆「免费注册」，
+        # 否则和页面里已有的入口重复；只有登录页保留「登录 + 免费注册」两个按钮。
+        path = str(ctx.get("path") or "")
+        auth_side = path in ("/forgot", "/reset", "/register")
+        register_btn = ("" if auth_side else
+                        '<a class="btn btn-primary btn-sm" href="/register">免费注册</a>')
         account = """
       <div class="nav-actions">
         <a class="btn btn-ghost btn-sm" href="/login">登录</a>
-        <a class="btn btn-primary btn-sm" href="/register">免费注册</a>
-      </div>"""
+        %s
+      </div>""" % register_btn
 
     return f"""<header class="nav">
   <div class="nav-inner">

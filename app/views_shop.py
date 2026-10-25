@@ -655,7 +655,6 @@ def forgot_page(ctx):
     {field('账号', 'account', ctx['query'].get('account', ''), required=True, placeholder='邮箱 / 手机号 / 账号')}
     <button class="btn btn-primary btn-block btn-lg" type="submit">提交申请</button>
     <p class="auth-alt">想起来了？<a href="/login">返回登录</a></p>
-    <p class="auth-alt">还没有账号？<a href="/register">立即注册</a></p>
   </form>
 </section>""")
 

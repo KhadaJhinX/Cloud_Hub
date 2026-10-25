@@ -463,6 +463,19 @@ def main() -> int:
         s, _h, b = c_guest.get("/pay/not-exist")
         check("\u652f\u4ed8\u9875\u9875\u811a\u4e0d\u5f15\u5bfc\u767b\u5f55", 'href="/login"' not in b, "status=%s" % s)
 
+        # 阶段 13：认证页顶栏不重复摆「免费注册」（只有登录页才有两个按钮）
+        s, _h, b = c_guest.get("/login")
+        check("\u767b\u5f55\u9875\u9876\u680f\u6709\u767b\u5f55\u4e0e\u6ce8\u518c\u4e24\u4e2a\u6309\u94ae",
+              'href="/login"' in b and "\u514d\u8d39\u6ce8\u518c" in b, "status=%s" % s)
+        s, _h, b = c_guest.get("/forgot")
+        check("\u627e\u56de\u5bc6\u7801\u9875\u9876\u680f\u65e0\u514d\u8d39\u6ce8\u518c\u6309\u94ae", "\u514d\u8d39\u6ce8\u518c" not in b,
+              "status=%s" % s)
+        check("\u627e\u56de\u5bc6\u7801\u9875\u4e5f\u65e0\u7acb\u5373\u6ce8\u518c\u94fe\u63a5", "\u7acb\u5373\u6ce8\u518c" not in b,
+              "len=%d" % len(b))
+        check("\u627e\u56de\u5bc6\u7801\u9875\u4fdd\u7559\u8fd4\u56de\u767b\u5f55", "\u8fd4\u56de\u767b\u5f55" in b, "len=%d" % len(b))
+        s, _h, b = c_guest.get("/register")
+        check("\u6ce8\u518c\u9875\u9876\u680f\u65e0\u514d\u8d39\u6ce8\u518c\u6309\u94ae", "\u514d\u8d39\u6ce8\u518c" not in b, "status=%s" % s)
+
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         FAIL.append("测试脚本异常")
