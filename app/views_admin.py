@@ -883,10 +883,20 @@ def user_status_set(ctx):
     form = ctx["form"]
     status = _mode_of(form, "status", USER_STATUS, user.get("status") or "active")
     role = _mode_of(form, "role", USER_ROLE, user.get("role") or "user")
+    email_in = (form.get("email") or "").strip()
+    phone_in = (form.get("phone") or "").strip()
+    # 邮箱列只能放真正的邮箱：否则登录时「邮箱」这个口径永远用不上，
+    # 后台还会显示成用户名，容易让人以为邮箱登录坏了。
+    if email_in and not core.is_email(email_in):
+        return redirect_with(store, "/admin/users/%d" % uid, "danger",
+                             "邮箱格式不正确（要像 name@example.com）；用户名请填「昵称」")
+    if phone_in and not core.is_phone(phone_in):
+        return redirect_with(store, "/admin/users/%d" % uid, "danger",
+                             "手机号格式不正确（11 位，1 开头）")
     fields = {"status": status, "role": role,
               "name": (form.get("name") or "").strip()[:40],
-              "email": (form.get("email") or "").strip() or user.get("email"),
-              "phone": (form.get("phone") or "").strip() or None}
+              "email": email_in or None,
+              "phone": phone_in or None}
     try:
         store.user_update(uid, **fields)
     except sqlite3.IntegrityError:

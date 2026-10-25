@@ -434,12 +434,20 @@ class Store:
         password = os.environ.get("CLOUD_HUB_ADMIN_PASSWORD") or core.gen_token(12)
         name = os.environ.get("CLOUD_HUB_ADMIN_NAME") or "站点管理员"
         phone = os.environ.get("CLOUD_HUB_ADMIN_PHONE") or ""
+        email = os.environ.get("CLOUD_HUB_ADMIN_EMAIL") or ""
         pwd_hash, salt = core.hash_password(password)
         now = core.now_str()
+        # 只有真的是邮箱才写进 email 列，否则留空、把登录名放进昵称，
+        # 免得后台「邮箱」字段显示成用户名（那样邮箱登录永远失败）。
+        if not email and core.is_email(login):
+            email = login
+        if not core.is_email(email):
+            email = None
         self.x(
             "INSERT INTO users(email, phone, password_hash, salt, name, role, status, invite_code, verified, created_at)"
             " VALUES(?,?,?,?,?,?,?,?,?,?)",
-            (login, phone, pwd_hash, salt, name, "admin", "active", "ADMIN" + core.gen_short(4), 1, now),
+            (email, phone or None, pwd_hash, salt, name if name != "站点管理员" else login,
+             "admin", "active", "ADMIN" + core.gen_short(4), 1, now),
         )
         marker = os.path.join(self.data_dir, "INITIAL_ADMIN_PASSWORD.txt")
         with open(marker, "w", encoding="utf-8") as fh:
