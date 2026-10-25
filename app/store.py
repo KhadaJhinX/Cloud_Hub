@@ -459,34 +459,35 @@ class Store:
         return self.q1("SELECT * FROM users WHERE id=?", (uid,))
 
     def user_by_login(self, login: str) -> dict | None:
-        """按 邮箱 / 手机号 / 账号名 查用户。
+        """按 邮箱 / 账号名 查用户（不支持手机号，本站不绑定手机）。
 
-        邮箱与账号名不区分大小写。账号名只在「唯一命中」时才采用，
+        邮箱与账号名都不区分大小写。账号名只在「唯一命中」时才采用，
         避免两个用户同名时登错人的账号（安全问题）。
         """
         login = (login or "").strip()
         if not login:
             return None
-        row = self.q1(
-            "SELECT * FROM users WHERE lower(email)=lower(?) OR phone=?",
-            (login, login),
-        )
+        row = self.q1("SELECT * FROM users WHERE lower(email)=lower(?)", (login,))
         if row:
             return row
         rows = self.q("SELECT * FROM users WHERE lower(name)=lower(?)", (login,))
         return rows[0] if len(rows) == 1 else None
 
     def user_create(self, login: str, password: str, name: str = "", ip: str = "") -> dict:
+        """建用户。login 是邮箱（本站不用手机号注册）。"""
         pwd_hash, salt = core.hash_password(password)
         now = core.now_str()
         is_mail = core.is_email(login)
+        email = login if is_mail else None
+        # 不是邮箱时，把 login 放到昵称里，保证还能靠「账号名」登进来
+        display = name or (login.split("@")[0] if is_mail else login)
         invite = core.gen_short(8)
         while self.q1("SELECT id FROM users WHERE invite_code=?", (invite,)):
             invite = core.gen_short(8)
         uid = self.x(
             "INSERT INTO users(email, phone, password_hash, salt, name, invite_code, last_ip, created_at)"
             " VALUES(?,?,?,?,?,?,?,?)",
-            (login if is_mail else None, None if is_mail else login, pwd_hash, salt, name or login.split("@")[0], invite, ip, now),
+            (email, None, pwd_hash, salt, display, invite, ip, now),
         )
         return self.user_by_id(uid)
 

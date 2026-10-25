@@ -476,24 +476,24 @@ def main() -> int:
         s, _h, b = c_guest.get("/register")
         check("\u6ce8\u518c\u9875\u9876\u680f\u65e0\u514d\u8d39\u6ce8\u518c\u6309\u94ae", "\u514d\u8d39\u6ce8\u518c" not in b, "status=%s" % s)
 
-        # 阶段 14：登录支持 邮箱 / 手机号 / 账号名 三种口径
+        # 阶段 14：登录支持 邮箱 / 账号名 两种口径
         s, _h, b = c_guest.get("/login")
-        check("\u767b\u5f55\u6807\u7b7e\u4e3a\u90ae\u7bb1/\u624b\u673a\u53f7/\u8d26\u53f7", "\u90ae\u7bb1 / \u624b\u673a\u53f7 / \u8d26\u53f7" in b,
+        check("\u767b\u5f55\u6807\u7b7e\u4e3a\u90ae\u7bb1/\u8d26\u53f7", "\u90ae\u7bb1 / \u8d26\u53f7" in b,
               "len=%d" % len(b))
-        check("\u767b\u5f55\u5360\u4f4d\u63d0\u793a\u4e09\u79cd\u53e3\u5f84", "\u90ae\u7bb1\u3001\u624b\u673a\u53f7\u6216\u8d26\u53f7\u540d" in b,
+        check("\u767b\u5f55\u5360\u4f4d\u63d0\u793a\u4e24\u79cd\u53e3\u5f84", "\u90ae\u7bb1\u6216\u8d26\u53f7\u540d" in b,
               "len=%d" % len(b))
 
-        # 建一个带邮箱+手机号的用户，三种口径都要能登进来
+        # 建一个用户，邮箱与账号名两种口径都要能登进来
         c14 = Client(PORT)
         c14.get("/register")  # 先拿 csrf cookie，否则 POST 会被 CSRF 挡成 400
         c14.post("/register", {"login": "tri@kj.test", "password": "TriPass1234",
                                "password2": "TriPass1234", "agree": "1"})
         con = sqlite3.connect(db_path, timeout=10)
-        con.execute("UPDATE users SET phone='13800001111', name='三角色' WHERE email='tri@kj.test'")
+        con.execute("UPDATE users SET name='三角色' WHERE email='tri@kj.test'")
         con.commit()
         con.close()
         for label, who in (("\u90ae\u7bb1", "tri@kj.test"), ("\u90ae\u7bb1\u5927\u5199", "TRI@KJ.TEST"),
-                           ("\u624b\u673a\u53f7", "13800001111"), ("\u8d26\u53f7\u540d", "\u4e09\u89d2\u8272")):
+                           ("\u8d26\u53f7\u540d", "\u4e09\u89d2\u8272")):
             cc = Client(PORT)
             cc.get("/login")  # 先拿 csrf cookie，否则 POST 会被 CSRF 挡成 400
             s, _h, b = cc.post("/login", {"login": who, "password": "TriPass1234"})

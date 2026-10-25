@@ -144,7 +144,7 @@ def login_page(ctx):
 <section class="panel">
   <form method="post" action="/admin/login" class="form-grid">
     {csrf_field(ctx)}
-    {field('管理员账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='请输入管理员账号', hint='账号、邮箱或手机号')}
+    {field('管理员账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='请输入管理员账号', hint='管理员账号或邮箱')}
     {field('密码', 'password', '', type='password', required=True, placeholder='后台密码')}
     <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/admin'))}">
     <button class="btn btn-primary btn-block" type="submit">进入后台</button>
@@ -746,7 +746,7 @@ def users_page(ctx):
     body = f"""<div class="page-head"><h1>用户管理</h1><p class="muted">共 {total} 个账号</p></div>
 <section class="panel">
   <form method="get" action="/admin/users" class="filter-row">
-    <input class="input" type="text" name="q" value="{core.esc(keyword)}" placeholder="登录名 / 邮箱 / 手机号 / 用户 ID">
+    <input class="input" type="text" name="q" value="{core.esc(keyword)}" placeholder="登录名 / 邮箱 / 用户 ID">
     <button class="btn btn-primary" type="submit">搜索</button>
     <a class="btn btn-ghost" href="/admin/users">重置</a>
   </form>

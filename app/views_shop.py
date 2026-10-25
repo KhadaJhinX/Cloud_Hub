@@ -578,7 +578,7 @@ def help_page(ctx):
   <div class="panel">
     <h2>如何开通一台云服务器</h2>
     <ol class="steps steps-vertical">
-      <li><b>注册账号</b>：邮箱或手机号注册，支持邀请码。</li>
+      <li><b>注册账号</b>：邮箱注册，支持邀请码。</li>
       <li><b>选购套餐</b>：在「云服务器」页选择地域与配置。</li>
       <li><b>支付订单</b>：余额或支付宝/微信扫码。</li>
       <li><b>等待开通</b>：自动开通通常 1 分钟内，人工开通 30 分钟内。</li>
@@ -609,7 +609,7 @@ def login_page(ctx):
     {csrf_field(ctx)}
     <h1>欢迎回来</h1>
     <p class="muted">登录后可管理云主机与订单</p>
-    {field('邮箱 / 手机号 / 账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='邮箱、手机号或账号名')}
+    {field('邮箱 / 账号', 'login', ctx['query'].get('login', ''), required=True, placeholder='邮箱或账号名')}
     {field('密码', 'password', '', type='password', required=True, placeholder='输入密码')}
     <input type="hidden" name="next" value="{core.esc(ctx['query'].get('next', '/user'))}">
     <button class="btn btn-primary btn-block btn-lg" type="submit">登录</button>
@@ -651,8 +651,8 @@ def forgot_page(ctx):
   <form class="panel auth-card" method="post" action="/forgot">
     {csrf_field(ctx)}
     <h1>找回密码</h1>
-    <p class="muted">输入注册时填写的邮箱、手机号或账号名</p>
-    {field('账号', 'account', ctx['query'].get('account', ''), required=True, placeholder='邮箱 / 手机号 / 账号')}
+    <p class="muted">输入注册时填写的邮箱或账号名</p>
+    {field('账号', 'account', ctx['query'].get('account', ''), required=True, placeholder='邮箱 / 账号')}
     <button class="btn btn-primary btn-block btn-lg" type="submit">提交申请</button>
     <p class="auth-alt">想起来了？<a href="/login">返回登录</a></p>
   </form>
@@ -663,8 +663,8 @@ def forgot_submit(ctx):
     account = (ctx["form"].get("account") or "").strip()
     user = store.user_by_login(account) if account else None
     if user and user.get("status") == "active":
-        target = user.get("email") or user.get("phone") or account
-        channel = "email" if core.is_email(target) else ("sms" if core.is_phone(target) else "manual")
+        target = user.get("email") or ""
+        channel = "email" if core.is_email(target) else "manual"
         rec = store.reset_create(user["id"], channel, target, ctx["ip"])
         site = store.get("site_name") or "KJ云主机"
         link = ((store.get("site_url") or "").rstrip("/")) + "/reset?token=" + rec.get("token", "")
@@ -731,7 +731,7 @@ def register_page(ctx):
     {csrf_field(ctx)}
     <h1>创建账号</h1>
     <p class="muted">注册即可下单购买云服务器</p>
-    {field('邮箱 / 手机号', 'login', ctx['query'].get('login', ''), required=True, placeholder='you@example.com')}
+    {field('邮箱', 'login', ctx['query'].get('login', ''), required=True, placeholder='you@example.com')}
     {field('昵称', 'name', '', placeholder='可留空')}
     {field('密码', 'password', '', type='password', required=True, placeholder='至少 8 位，建议字母+数字', hint='密码至少 8 位')}
     {field('重复密码', 'password2', '', type='password', required=True, placeholder='再输入一次')}
@@ -750,8 +750,8 @@ def register_submit(ctx):
     form = ctx["form"]
     login = (form.get("login") or "").strip()
     password = form.get("password") or ""
-    if not (core.is_email(login) or core.is_phone(login)):
-        return redirect_with(store, "/register", "danger", "请输入正确的邮箱或手机号")
+    if not core.is_email(login):
+        return redirect_with(store, "/register", "danger", "请输入正确的邮箱地址（例如 name@example.com）")
     if len(password) < 8:
         return redirect_with(store, "/register", "danger", "密码至少 8 位")
     if password != (form.get("password2") or ""):
