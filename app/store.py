@@ -369,9 +369,6 @@ class Store:
             cur = self.conn.execute(sql, params)
             return cur.lastrowid or cur.rowcount
 
-    def xmany(self, sql: str, seq) -> None:
-        with self._write_lock:
-            self.conn.executemany(sql, seq)
 
     # ------------------------------------------------------------ 初始化
     def init_db(self) -> None:
@@ -699,10 +696,6 @@ class Store:
             params.append(status)
         return core.safe_int(self.scalar(sql, tuple(params)))
 
-    def reset_pending_count(self) -> int:
-        return core.safe_int(self.scalar(
-            "SELECT COUNT(*) FROM password_resets WHERE status='pending' AND expires_at > ?",
-            (core.now_str(),)))
 
     def session_delete_user(self, uid: int) -> int:
         with self._write_lock:
@@ -1025,8 +1018,6 @@ class Store:
     def service_by_id(self, sid) -> dict | None:
         return self.q1("SELECT * FROM services WHERE id=?", (sid,))
 
-    def service_by_no(self, sno: str) -> dict | None:
-        return self.q1("SELECT * FROM services WHERE service_no=?", (sno,))
 
     def service_detail(self, sid) -> dict | None:
         row = self.service_by_id(sid)
@@ -1095,8 +1086,6 @@ class Store:
     def ticket_by_id(self, tid) -> dict | None:
         return self.q1("SELECT * FROM tickets WHERE id=?", (tid,))
 
-    def ticket_by_no(self, tno: str) -> dict | None:
-        return self.q1("SELECT * FROM tickets WHERE ticket_no=?", (tno,))
 
     def ticket_messages(self, tid: int) -> list[dict]:
         return self.q("SELECT m.*, u.email, u.name FROM ticket_messages m LEFT JOIN users u ON u.id=m.user_id"

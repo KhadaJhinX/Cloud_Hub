@@ -16,7 +16,6 @@ import json
 import os
 import re
 import socketserver
-import threading
 import time
 import traceback
 import urllib.parse

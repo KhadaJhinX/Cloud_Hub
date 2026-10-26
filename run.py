@@ -20,7 +20,6 @@ import os
 import signal
 import sys
 import threading
-import time
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, BASE_DIR)

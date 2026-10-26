@@ -61,34 +61,6 @@ class EpayClient:
         params["sign"] = core.epay_sign(params, self.key, style=self.sign_style)
         return "%s/submit.php?%s" % (self.base, core.query_string(params))
 
-    def create_api(self, order: dict, method: str, notify_url: str, return_url: str) -> tuple[bool, dict | str]:
-        """服务端下单（mapi.php），返回可直接跳转的支付地址。"""
-        params = {
-            "pid": self.pid, "type": method or "alipay",
-            "out_trade_no": order["order_no"], "notify_url": notify_url, "return_url": return_url,
-            "name": "云服务器订单 %s" % order["order_no"],
-            "money": core.money(order["total_cents"]), "clientip": "127.0.0.1",
-            "device": "pc", "sign_type": "MD5",
-        }
-        params["sign"] = core.epay_sign(params, self.key, style=self.sign_style)
-        body = core.query_string(params).encode("utf-8")
-        req = urllib.request.Request(
-            self.api_base + "/mapi.php", data=body,
-            headers={"Content-Type": "application/x-www-form-urlencoded", "User-Agent": "KJCloudHub/1.0"},
-            method="POST",
-        )
-        try:
-            with urllib.request.urlopen(req, timeout=15) as resp:
-                text = resp.read().decode("utf-8", "replace")
-        except urllib.error.URLError as exc:
-            return False, "支付网关不可达：%s" % exc.reason
-        try:
-            payload = json.loads(text)
-        except (TypeError, ValueError):
-            return False, "支付网关返回异常：%s" % text[:200]
-        if core.safe_int(payload.get("code")) != 1:
-            return False, str(payload.get("msg") or "下单失败")
-        return True, payload
 
     # ------------------------------------------------------------ 验签
     def verify(self, params: dict) -> tuple[bool, str]:
@@ -110,10 +82,3 @@ class EpayClient:
             return None
 
 
-def callback_pages(store) -> dict:
-    """回调/跳转地址（用公网可访问的根地址拼）。"""
-    root = (store.get("site_url", "") or "").rstrip("/")
-    return {
-        "notify": root + "/epay/notify",
-        "return": root + "/epay/return",
-    }

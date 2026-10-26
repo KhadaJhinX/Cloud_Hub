@@ -16,7 +16,6 @@ import random
 import re
 import secrets
 import string
-import sys
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -124,14 +123,6 @@ def yuan_to_cents(value) -> int:
         return 0
 
 
-def pct(part, whole) -> str:
-    try:
-        whole = float(whole)
-        return "%.1f%%" % (float(part) * 100.0 / whole) if whole else "0.0%"
-    except (TypeError, ValueError, ZeroDivisionError):
-        return "0.0%"
-
-
 # ---------------------------------------------------------------- 编号
 
 def gen_no(prefix: str, digits: int = 4) -> str:
@@ -149,10 +140,6 @@ def gen_short(n: int = 8) -> str:
     return "".join(secrets.choice(alphabet) for _ in range(n))
 
 
-def gen_ip() -> str:
-    return ".".join(str(random.randint(2, 253)) for _ in range(4))
-
-
 # ---------------------------------------------------------------- 密码
 
 def hash_password(password: str, salt: str | None = None) -> tuple[str, str]:
@@ -166,13 +153,6 @@ def verify_password(password: str, stored_hash: str, salt: str) -> bool:
         return False
     calc, _ = hash_password(password, salt)
     return hmac.compare_digest(calc, stored_hash)
-
-
-def password_strength(password: str) -> str:
-    if len(password) < 8:
-        return "weak"
-    kinds = sum(bool(re.search(p, password)) for p in (r"[a-z]", r"[A-Z]", r"\d", r"[^A-Za-z0-9]"))
-    return "strong" if kinds >= 3 and len(password) >= 10 else "ok"
 
 
 # ---------------------------------------------------------------- 签名（易支付）
@@ -266,13 +246,6 @@ def is_email(text: str) -> bool:
 
 def is_phone(text: str) -> bool:
     return bool(re.match(r"^1[3-9]\d{9}$", (text or "").strip()))
-
-
-def mask_ip(ip: str) -> str:
-    parts = (ip or "").split(".")
-    if len(parts) == 4:
-        return "%s.%s.*.*" % (parts[0], parts[1])
-    return ip or "-"
 
 
 def truncate(text: str, n: int = 80) -> str:
