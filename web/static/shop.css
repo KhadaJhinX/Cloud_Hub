@@ -924,8 +924,13 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 }
 
 @media (max-width: 860px) {
-  .nav-inner { gap: 12px; padding: 0 16px; }
-  .nav-toggle { display: grid; }
+  .nav-inner { gap: 8px; padding: 0 14px; }
+  /* 汉堡按钮必须能完整显示：flex:0 0 auto + 固定 40×40，别被 flex 压成 19px */
+  .nav-toggle { display: grid; flex: 0 0 auto; width: 40px; height: 40px; min-width: 40px; }
+  .brand { min-width: 0; flex: 0 1 auto; }
+  .brand-text { min-width: 0; }
+  .brand-text b, .brand-text em { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nav-actions { flex: 0 0 auto; gap: 8px; }
   .nav-links {
     position: fixed; top: var(--head-h); left: 0; right: 0; flex-direction: column; align-items: stretch;
     gap: 4px; margin: 0; padding: 12px 16px 18px; border-bottom: 1px solid var(--line);
@@ -956,6 +961,11 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .container { padding: 0 14px; }
   .hero { padding: 38px 16px 34px; border-radius: var(--radius-lg); margin-bottom: 34px; }
   .hero-glow { width: 460px; height: 320px; top: -130px; margin-left: -230px; }
+  /* 手机端不再显示品牌副标题，把空间留给导航与按钮 */
+  .brand-text em { display: none; }
+  /* 认证页的文字链接（忘记密码 / 立即注册 / 直接登录）加大点击热区，
+     用负 margin 抵消 padding，不影响行高与排版 */
+  .auth-alt a, .auth-alt + .auth-alt a { display: inline-block; padding: 9px 4px; margin: -9px 0; }
   .hero h1 { font-size: 27px; }
   .hero-sub { font-size: 14px; }
   .hero-actions { flex-direction: column; align-items: stretch; gap: 10px; margin-bottom: 28px; }
