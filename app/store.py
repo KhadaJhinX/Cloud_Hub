@@ -1257,15 +1257,6 @@ class Store:
         self.x("INSERT INTO audit_logs(user_id, action, target, detail, ip, created_at) VALUES(?,?,?,?,?,?)",
                (user_id, action, target, detail[:1000], ip, core.now_str()))
 
-    def audit_logs(self, limit: int = 100, keyword: str = "") -> list[dict]:
-        if keyword:
-            like = "%%%s%%" % keyword
-            return self.q("SELECT a.*, u.email FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id"
-                          " WHERE a.action LIKE ? OR a.target LIKE ? OR a.detail LIKE ?"
-                          " ORDER BY a.id DESC LIMIT ?", (like, like, like, limit))
-        return self.q("SELECT a.*, u.email FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id"
-                      " ORDER BY a.id DESC LIMIT ?", (limit,))
-
     # ------------------------------------------------------------ 维护
     def backup_if_needed(self) -> str | None:
         """每天首次调用时备份数据库到 data/backups，保留最近 7 份。"""
