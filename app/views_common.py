@@ -144,7 +144,6 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
     site = settings.get("site_name") or BRAND
     subtitle = settings.get("site_subtitle") or ""
     desc = description or settings.get("site_keywords") or subtitle
-    user = ctx.get("user") or {}
     # css 支持逗号分隔的多份样式表，按顺序引入（后者覆盖前者）
     sheets = [s.strip() for s in str(css).split(",") if s.strip()] or ["shop"]
     links = "\n".join('<link rel="stylesheet" href="/static/%s.css?v=%s">' % (core.esc(s), asset_v(s + ".css")) for s in sheets)

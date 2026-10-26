@@ -8,7 +8,6 @@ URL + HTTP 方法 + 请求字段模板 + 响应字段路径，不写代码就能
 
 from __future__ import annotations
 
-import json
 import re
 
 from .. import core

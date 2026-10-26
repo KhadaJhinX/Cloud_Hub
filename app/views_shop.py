@@ -6,11 +6,10 @@
 
 from __future__ import annotations
 
-import urllib.parse
 
 from . import core
 from . import mailer
-from .views_common import (breadcrumb, csrf_field, empty_state, field, money, pill, realname_pill,
+from .views_common import (breadcrumb, csrf_field, empty_state, field, money, realname_pill,
                            redirect, redirect_with, render, stat_card, status_pill, table)
 
 OS_CHOICES = ["Ubuntu 22.04", "Ubuntu 24.04", "Debian 12", "Debian 11", "CentOS 7.9",
@@ -1154,7 +1153,6 @@ RECHARGE_MAX_CENTS = 500000       # 单笔上限 5000 元
 
 def user_recharge(ctx):
     """充值页：选金额 → 走支付宝扫码 → 回调加余额。"""
-    store = ctx["store"]
     user = ctx["user"]
     epay = ctx["epay"]
     cards = "".join(

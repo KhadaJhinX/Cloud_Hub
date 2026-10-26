@@ -832,12 +832,6 @@ def user_detail(ctx):
         ("最近提交", core.fmt_time(verify.get("submitted_at")) if verify.get("submitted_at") else "-"),
     ])
     verify_link = "/admin/verifications?q=" + urllib.parse.quote(user.get("email") or user.get("phone") or "")
-    status_options = "".join('<option value="%s"%s>%s</option>'
-                             % (value, " selected" if value == status_value else "", label)
-                             for value, label in USER_STATUS)
-    role_options = "".join('<option value="%s"%s>%s</option>'
-                           % (value, " selected" if value == role_value else "", label)
-                           for value, label in USER_ROLE)
     body = f"""<div class="page-head"><h1>{core.esc(user.get('name') or user.get('email') or '用户')}</h1>
 <p class="muted">#%d · 注册于 {core.fmt_time(user.get('created_at'))} · 最近登录 {core.fmt_time(user.get('last_login_at'))}</p></div>
 <div class="stat-grid">
