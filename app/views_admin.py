@@ -288,9 +288,12 @@ def dashboard(ctx):
 # ---------------------------------------------------------------- 订单
 
 def _order_title(order: dict) -> str:
-    """订单列表/详情里那一列的名字：购买单是套餐名，充值单写「余额充值」。"""
-    if order.get("type") == "recharge":
+    """订单列表/详情里那一列的名字：购买单是套餐名，充值单「余额充值」，续费单「续费 xxx」。"""
+    kind = order.get("type")
+    if kind == "recharge":
         return "余额充值"
+    if kind == "renew":
+        return "续费 %s" % (order.get("hostname") or order.get("plan_name") or "-")
     return order.get("plan_name") or "-"
 
 
@@ -386,11 +389,14 @@ def order_detail(ctx):
                  ("IP", core.esc(service.get('ip') or '待分配')), ("到期", core.fmt_time(service.get('expire_at')))])}
 </section>"""
 
-    is_recharge = order.get("type") == "recharge"
-    provision_btn = ("" if is_recharge else
-                     '<form method="post" action="/admin/orders/%s/provision">%s'
-                     '<button class="btn btn-sm" type="submit">重新触发开通</button></form>'
-                     % (core.esc(order_no), csrf_field(ctx)))
+    kind = order.get("type") or "purchase"
+    if kind in ("recharge", "renew"):
+        # 充值单没有开通动作；续费单是给已有机器加时长，重跑会重复加月，所以不给这个按钮
+        provision_btn = ""
+    else:
+        provision_btn = ('<form method="post" action="/admin/orders/%s/provision">%s'
+                         '<button class="btn btn-sm" type="submit">重新触发开通</button></form>'
+                         % (core.esc(order_no), csrf_field(ctx)))
     body = f"""<div class="page-head"><h1>订单 {core.esc(order['order_no'])}</h1>
 <div class="btn-row">{status_pill(order.get('status'))}</div></div>
 {alert}
@@ -517,8 +523,20 @@ def order_refund(ctx):
                 (order_no, "REFUND-" + core.gen_short(6), order.get("pay_method") or "manual",
                  -refund_cents, "refunded", reason[:500], core.now_str()))
     store.order_set_status(order_no, "refunded", reason[:200])
-    store.audit(ctx["user"]["id"], "order_refund", order_no, "¥%s %s" % (money(refund_cents), reason), ctx["ip"])
-    return redirect_with(store, "/admin/orders/" + order_no, "ok", "已退款 ¥%s 到用户余额" % money(refund_cents))
+    # 续费单退款：把加的时间扣回去，不然等于白送时长
+    extra = ""
+    if order.get("type") == "renew" and core.safe_int(order.get("service_id")):
+        try:
+            ok, msg = ctx["provisioner"].rollback_renew(
+                core.safe_int(order["service_id"]), core.safe_int(order.get("months"), 1),
+                ctx["user"]["id"])
+            extra = "；" + (msg if ok else "时长扣回失败：" + msg)
+        except Exception as exc:  # noqa: BLE001
+            extra = "；时长扣回异常：%s" % exc
+    store.audit(ctx["user"]["id"], "order_refund", order_no,
+                "¥%s %s%s" % (money(refund_cents), reason, extra), ctx["ip"])
+    return redirect_with(store, "/admin/orders/" + order_no, "ok",
+                         "已退款 ¥%s 到用户余额%s" % (money(refund_cents), extra))
 
 
 # ---------------------------------------------------------------- 云主机
@@ -1747,6 +1765,10 @@ def settings_page(ctx):
     biz_block = "".join([
         field('未支付订单超时（分钟）', 'order_expire_minutes', settings.get('order_expire_minutes') or '120',
               type='number', hint='超时后自动关闭'),
+        field('到期前提醒（天）', 'expire_remind_days', settings.get('expire_remind_days') or '3',
+              type='number', hint='到期前这么多天发一封提醒邮件，同一周期只发一次；填 0 关闭'),
+        field('流量重置周期（天）', 'traffic_reset_days', settings.get('traffic_reset_days') or '30',
+              type='number', hint='每这么多天把已用流量清零；填 0 关闭'),
         field('邀请奖励（元）', 'invite_bonus_cents', money(settings.get('invite_bonus_cents')), step='0.01'),
         field('支付后自动开通', 'auto_provision', settings.get('auto_provision') or '1', options=FLAG_OPTIONS),
         field('默认开通节点', 'default_node_id', settings.get('default_node_id') or '0',
@@ -1802,6 +1824,8 @@ def settings_save(ctx):
     for key in flag_keys:
         data[key] = "1" if (form.get(key) or "0").strip() == "1" else "0"
     data["order_expire_minutes"] = str(max(5, core.safe_int(form.get("order_expire_minutes"), 120)))
+    data["expire_remind_days"] = str(max(0, min(30, core.safe_int(form.get("expire_remind_days"), 3))))
+    data["traffic_reset_days"] = str(max(0, min(365, core.safe_int(form.get("traffic_reset_days"), 30))))
     data["invite_bonus_cents"] = str(core.yuan_to_cents(form.get("invite_bonus_cents")))
     data["default_node_id"] = str(core.safe_int(form.get("default_node_id"), 0))
     data["smtp_port"] = str(max(1, core.safe_int(form.get("smtp_port"), 465)))

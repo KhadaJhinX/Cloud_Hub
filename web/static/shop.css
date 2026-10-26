@@ -1055,3 +1055,27 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 .recharge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin: 14px 0 18px; }
 .recharge-grid .pay-method { margin: 0; justify-content: center; }
 .recharge-grid .pay-method .pm-name { font-size: 15px; font-weight: 600; }
+
+/* 续费页：一行一个时长 */
+.renew-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 4px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.renew-row:last-child { border-bottom: 0; }
+.renew-term { flex: 0 0 96px; font-weight: 600; }
+.renew-price { flex: 1; color: var(--brand); font-weight: 700; font-size: 1.05em; }
+@media (max-width: 640px) {
+  .renew-row { flex-wrap: wrap; gap: 8px; }
+  .renew-term { flex: 0 0 72px; }
+  .renew-price { flex: 1 0 auto; text-align: right; }
+}
+
+/* 表格里的按钮组 */
+.row-btns { white-space: nowrap; }
+.row-btns .btn + .btn { margin-left: 6px; }
+@media (max-width: 640px) {
+  .row-btns .btn { padding: 4px 8px; font-size: .85em; }
+}

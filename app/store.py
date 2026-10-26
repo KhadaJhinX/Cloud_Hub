@@ -138,6 +138,8 @@ CREATE TABLE IF NOT EXISTS services (
     created_at     TEXT NOT NULL,
     expire_at      TEXT NOT NULL,
     last_sync_at   TEXT,
+    remind_at      TEXT,
+    traffic_reset_at TEXT,
     remark         TEXT DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_services_user ON services(user_id);
@@ -293,6 +295,8 @@ DEFAULT_SETTINGS = {
     "register_enabled": "1",
     "invite_bonus_cents": "500",
     "order_expire_minutes": "120",
+    "expire_remind_days": "3",
+    "traffic_reset_days": "30",
     "currency": "CNY",
     "epay_url": "https://5.180.98.145:8004",
     "epay_api_url": "http://pay-hub:8003",
@@ -395,6 +399,18 @@ class Store:
                 core.log("数据库迁移：users 表新增列 %s" % name)
             except sqlite3.OperationalError as exc:
                 # 多进程同时启动时另一个进程可能已经加过这一列，重复列错误可以忽略
+                if "duplicate column" not in str(exc).lower():
+                    raise
+
+        # services 表后加的两列（到期提醒 / 流量重置的「上次做的时间」）
+        have = {row["name"] for row in self.q("PRAGMA table_info(services)")}
+        for name, ddl in (("remind_at", "TEXT"), ("traffic_reset_at", "TEXT")):
+            if name in have:
+                continue
+            try:
+                self.x("ALTER TABLE services ADD COLUMN %s %s" % (name, ddl))
+                core.log("数据库迁移：services 表新增列 %s" % name)
+            except sqlite3.OperationalError as exc:
                 if "duplicate column" not in str(exc).lower():
                     raise
 
@@ -914,6 +930,27 @@ class Store:
         )
         return self.order_by_id(oid)
 
+    def renew_order_create(self, user_id: int, service: dict, plan: dict, months: int,
+                           coupon: dict | None = None) -> dict:
+        """建一笔续费单（type='renew'，带 service_id）。
+
+        续费单不新建实例；付款回调后由 views_shop._after_paid() 调
+        provisioner.renew() 给这台机器续期。
+        """
+        amount = self.plan_price(plan, months)
+        discount = self.coupon_discount(coupon, amount) if coupon else 0
+        order_no = core.gen_no("RN", 4)
+        now = core.now_str()
+        oid = self.x(
+            "INSERT INTO orders(order_no, user_id, type, status, amount_cents, discount_cents, total_cents,"
+            " plan_id, service_id, qty, months, coupon_code, os_name, hostname, remark, created_at, updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (order_no, user_id, "renew", "pending", amount, discount, amount - discount,
+             plan["id"], service["id"], 1, months, (coupon or {}).get("code", ""),
+             "", service.get("name") or "", "续费 %s" % service.get("service_no", ""), now, now),
+        )
+        return self.order_by_id(oid)
+
     def balance_log_exists(self, ref: str) -> bool:
         """这笔外部单号是否已经入过账（防重复回调重复加钱）。"""
         if not ref:
@@ -1072,7 +1109,8 @@ class Store:
 
     def service_update(self, sid: int, **fields) -> None:
         allowed = {"status", "ip", "ipv6", "login_user", "login_pass", "os_name", "expire_at",
-                   "used_traffic_gb", "last_sync_at", "remark", "node_id", "upstream_id", "upstream_meta", "name"}
+                   "used_traffic_gb", "last_sync_at", "remark", "node_id", "upstream_id", "upstream_meta",
+                   "name", "remind_at", "traffic_reset_at"}
         sets, params = [], []
         for key, value in fields.items():
             if key in allowed:

@@ -260,6 +260,7 @@ def checkout(ctx):
         months = 1
     amount = store.plan_price(plan, months)
     os_list = plan.get("os_list") or OS_CHOICES
+    coupon_hint = _available_coupon_hint(store, ctx["user"]["id"])
     body = f"""
 {breadcrumb([('首页', '/'), ('云服务器', '/products'), (product['name'] if product else '套餐', ''), ('确认订单', '')])}
 <datalist id="os-list">{''.join('<option value="%s">' % core.esc(o) for o in os_list)}</datalist>
@@ -280,7 +281,7 @@ def checkout(ctx):
       {field('购买时长', 'months', str(months), options=[(v, l) for v, l in MONTH_OPTIONS])}
       {field('操作系统', 'os_name', os_list[0] if os_list else 'Ubuntu 22.04', options=[(o, o) for o in os_list])}
       {field('主机名', 'hostname', 'kj-vps-' + core.gen_short(4), placeholder='仅字母数字与短横线', hint='用于实例显示名，可留空')}
-      {field('优惠码', 'coupon', '', placeholder='有优惠码填这里')}
+      {field('优惠码', 'coupon', '', placeholder='有优惠码填这里', hint=coupon_hint)}
     </div>
     <label class="checkbox"><input type="checkbox" required> 我已阅读并同意 <a href="/help#tos" target="_blank">服务条款</a></label>
     <button class="btn btn-primary btn-lg btn-block" type="submit">提交订单</button>
@@ -339,6 +340,119 @@ def checkout_submit(ctx):
     return redirect("/pay/" + order["order_no"])
 
 
+_ORDER_KIND_LABELS = {"purchase": "新购", "renew": "续费", "recharge": "余额充值", "upgrade": "升级"}
+
+
+def _order_kind_label(order: dict) -> str:
+    return _ORDER_KIND_LABELS.get(str(order.get("type") or "purchase"), "新购")
+
+
+def _traffic_reset_text(service: dict, store) -> str:
+    """流量多久重置一次：下次重置时间 / 已关闭。"""
+    days = store.get_int("traffic_reset_days", 30)
+    if days <= 0:
+        return "不自动重置"
+    last = core.parse_time(service.get("traffic_reset_at") or "")
+    if not last:
+        return "每 %d 天" % days
+    nxt = last + core.timedelta(days=days)
+    return "每 %d 天（下次 %s）" % (days, nxt.strftime("%Y-%m-%d"))
+
+
+def _available_coupon_hint(store, user_id: int, limit: int = 3) -> str:
+    """结算页的优惠码提示：把当前能用的优惠码列出来（最多 3 个）。
+
+    用户看不到自己有什么码是很常见的体验缺口 —— 全站券本来就该露出来。
+    """
+    now = core.now_str()
+    rows = store.q(
+        "SELECT * FROM coupons WHERE status='active'"
+        " AND (max_uses=0 OR used < max_uses)"
+        " AND (expires_at IS NULL OR expires_at='' OR expires_at >= ?)"
+        " ORDER BY id DESC LIMIT 20", (now,))
+    usable = []
+    for row in rows:
+        if core.safe_int(row["per_user"]) > 0:
+            used = core.safe_int(store.scalar(
+                "SELECT COUNT(*) FROM coupon_uses WHERE coupon_id=? AND user_id=?",
+                (row["id"], user_id)))
+            if used >= core.safe_int(row["per_user"]):
+                continue
+        usable.append(row)
+        if len(usable) >= limit:
+            break
+    if not usable:
+        return ""
+    parts = []
+    for row in usable:
+        if row["kind"] == "percent":
+            face = "%.0f%% 折扣" % (core.safe_int(row["value"]) / 100.0)
+        else:
+            face = "立减 ¥%s" % core.money(row["value"])
+        if core.safe_int(row["min_cents"]):
+            face += "（满 ¥%s）" % core.money(row["min_cents"])
+        parts.append("%s %s" % (core.esc(row["code"]), face))
+    return "可用：" + " · ".join(parts)
+
+
+RENEW_TERMS = ((1, "1 个月"), (3, "3 个月"), (6, "6 个月"), (12, "1 年"))
+
+
+def user_service_renew(ctx):
+    """续费页：选时长 → 建续费单 → 去支付。"""
+    store = ctx["store"]
+    service = store.service_detail(core.safe_int(ctx["params"]["sid"]))
+    if not service or service["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "实例不存在", "", 404)
+    plan = service.get("plan") or {}
+    rows = []
+    for months, label in RENEW_TERMS:
+        price = store.plan_price(plan, months) if plan else 0
+        rows.append("""<form method="post" action="/user/services/%d/renew" class="renew-row">
+      %s<input type="hidden" name="months" value="%d">
+      <span class="renew-term">%s</span>
+      <span class="renew-price">¥%s</span>
+      <button class="btn btn-primary btn-sm" type="submit">续费</button>
+    </form>""" % (service["id"], csrf_field(ctx), months, core.esc(label), core.money(price)))
+    body = f"""
+{breadcrumb([('用户中心', '/user'), ('我的云主机', '/user/services'), (service['name'], ''), ('续费', '')])}
+<section class="panel">
+  <div class="panel-head"><h1>续费 {core.esc(service['name'])}</h1>{status_pill(service['status'])}</div>
+  <div class="kv-grid">
+    <div><span>实例编号</span><b>{core.esc(service['service_no'])}</b></div>
+    <div><span>当前套餐</span><b>{core.esc(plan.get('name') or '-')}</b></div>
+    <div><span>到期时间</span><b>{core.fmt_time(service['expire_at'])}（{core.days_left(service['expire_at'])} 天）</b></div>
+    <div><span>续费方式</span><b>在原到期时间上顺延，不会新建机器</b></div>
+  </div>
+  <p class="muted small">续费从「当前到期时间」往后加；已过期的实例续费后立即恢复可用。付款成功后自动生效，无需等待。</p>
+</section>
+<section class="panel">
+  <h3>选择时长</h3>
+  {''.join(rows)}
+</section>"""
+    return _ok(ctx, "续费 " + service["name"], body)
+
+
+def user_service_renew_submit(ctx):
+    store = ctx["store"]
+    service = store.service_detail(core.safe_int(ctx["params"]["sid"]))
+    if not service or service["user_id"] != ctx["user"]["id"]:
+        return error_page(ctx, "实例不存在", "", 404)
+    if service["status"] == "terminated":
+        return redirect_with(store, "/user/services/%d" % service["id"], "danger",
+                             "这台机器已销毁，不能再续费")
+    plan = service.get("plan")
+    if not plan:
+        return redirect_with(store, "/user/services/%d" % service["id"], "danger", "套餐信息丢失，请联系客服")
+    months = core.safe_int(ctx["form"].get("months"), 1)
+    if months not in (1, 3, 6, 12):
+        months = 1
+    order = store.renew_order_create(ctx["user"]["id"], service, plan, months)
+    store.audit(ctx["user"]["id"], "create_renew_order", order["order_no"],
+                "%s +%d 月" % (service["service_no"], months), ctx["ip"])
+    return redirect("/pay/" + order["order_no"])
+
+
 def order_detail(ctx):
     store = ctx["store"]
     order = store.order_detail(ctx["params"]["no"])
@@ -350,6 +464,7 @@ def order_detail(ctx):
 <section class="panel">
   <div class="panel-head"><h1>订单 {core.esc(order['order_no'])}</h1>{status_pill(order['status'])}</div>
   <div class="kv-grid">
+    <div><span>类型</span><b>{_order_kind_label(order)}</b></div>
     <div><span>套餐</span><b>{core.esc(plan.get('name') or '-')}</b></div>
     <div><span>配置</span><b>{plan.get('cpu','-')}核 {int(plan.get('memory_mb',0))//1024 if plan else '-'}G {plan.get('disk_gb','-')}G</b></div>
     <div><span>周期</span><b>{order['months']} 个月</b></div>
@@ -518,6 +633,21 @@ def _after_paid(store, ctx, order_no: str) -> None:
         store.user_balance_add(order["user_id"], core.safe_int(order["total_cents"]),
                                "余额充值 %s" % order_no, order_no)
         core.log("余额充值到账：%s ¥%s" % (order_no, core.money(order["total_cents"])))
+        return
+    if order.get("type") == "renew":
+        # 续费单：不新建实例，只给这台机器加时长
+        sid = core.safe_int(order.get("service_id"))
+        months = core.safe_int(order.get("months"), 1)
+        try:
+            ok, msg = ctx["provisioner"].renew(sid, months, order.get("user_id"), via_order=order)
+        except Exception as exc:  # noqa: BLE001
+            core.log("续费失败 %s：%s" % (order_no, exc), "ERROR")
+            return
+        if not ok:
+            store.order_set_status(order_no, "failed", str(msg)[:300])
+            core.log("续费失败 %s：%s" % (order_no, msg), "ERROR")
+        else:
+            core.log("续费成功：%s +%d 个月（%s）" % (order_no, months, msg))
         return
     if store.get_bool("auto_provision", True):
         try:
@@ -838,7 +968,10 @@ def user_home(ctx):
       {stat_card('未付款订单', str(len([o for o in orders if o['status'] == 'pending'])), '待支付', 'warn')}
       {stat_card('待处理工单', str(len([t for t in tickets if t['status'] != 'closed'])), '技术支持')}
     </div>
-    {f'<div class="alert alert-warn">你有 {len(expire_soon)} 台云主机 7 天内到期，请及时续费。</div>' if expire_soon else ''}
+    {f"""<div class="alert alert-warn">你有 {len(expire_soon)} 台云主机 7 天内到期，请及时续费：""" +
+     "".join(f' <a class="btn btn-sm btn-primary" href="/user/services/{x["id"]}/renew">'
+             f'{core.esc(x["name"])}（{core.days_left(x["expire_at"])} 天）</a>' for x in expire_soon[:3]) +
+     "</div>" if expire_soon else ''}
     {f'''<div class="alert alert-warn">你还没有完成实名认证（当前状态：{realname_status}），按主机实名制要求无法下单购买。
       <a class="btn btn-sm btn-primary" href="/user/verify">去认证</a></div>''' if need_verify else ''}
     <section class="panel">
@@ -847,9 +980,10 @@ def user_home(ctx):
     </section>
     <section class="panel">
       <div class="panel-head"><h3>最近订单</h3><a href="/user/orders">全部订单 →</a></div>
-      {table(['订单号', '套餐', '金额', '状态', '时间', ''], [
-        "<td><a href='/order/%s'>%s</a></td><td>%s</td><td>¥%s</td><td>%s</td><td>%s</td><td>%s</td>" % (
-            o['order_no'], o['order_no'], core.esc(o.get('plan_name') or '-'), money(o['total_cents']),
+      {table(['订单号', '类型', '套餐', '金额', '状态', '时间', ''], [
+        "<td><a href='/order/%s'>%s</a></td><td>%s</td><td>%s</td><td>¥%s</td><td>%s</td><td>%s</td><td>%s</td>" % (
+            o['order_no'], o['order_no'], _order_kind_label(o),
+            core.esc(o.get('plan_name') or '-'), money(o['total_cents']),
             status_pill(o['status']), core.fmt_time(o['created_at'], '%m-%d %H:%M'),
             ("<a class='btn btn-sm btn-primary' href='/pay/%s'>支付</a>" % o['order_no']) if o['status'] == 'pending' else "")
         for o in orders], '暂无订单')}
@@ -862,9 +996,21 @@ def user_home(ctx):
 def user_profile_save(ctx):
     store = ctx["store"]
     user = ctx["user"]
-    store.user_update(user["id"], name=(ctx["form"].get("name") or "")[:40],
-                      email=(ctx["form"].get("email") or "").strip() or user.get("email"),
-                      phone=(ctx["form"].get("phone") or "").strip() or user.get("phone"))
+    name = (ctx["form"].get("name") or "").strip()[:40]
+    email = (ctx["form"].get("email") or "").strip()
+    # 邮箱就是登录名：格式不对或已被别人占用，一律不写，避免把自己锁在门外
+    if email and email.lower() != (user.get("email") or "").lower():
+        if not core.is_email(email):
+            return redirect_with(store, "/user", "danger", "邮箱格式不正确（要像 name@example.com）")
+        other = store.q1("SELECT id FROM users WHERE lower(email)=lower(?) AND id<>?",
+                         (email, user["id"]))
+        if other:
+            return redirect_with(store, "/user", "danger", "这个邮箱已经被别的账号用了")
+    fields = {"name": name or user.get("name")}
+    if email:
+        fields["email"] = email
+    store.user_update(user["id"], **fields)
+    store.audit(user["id"], "profile_update", "", "改资料", ctx["ip"])
     return redirect_with(store, "/user", "ok", "资料已更新")
 
 
@@ -895,7 +1041,11 @@ def user_services(ctx):
             f"<td>{core.esc(s['os_name'] or '-')}</td>"
             f"<td>{status_pill(s['status'])}</td>"
             f"<td>{core.fmt_time(s['expire_at'], '%Y-%m-%d')}<div class='muted small'>{core.days_left(s['expire_at'])} 天</div></td>"
-            f"<td><a class='btn btn-sm' href='/user/services/{s['id']}'>管理</a></td>")
+            f"<td class='row-btns'>"
+            f"<a class='btn btn-sm' href='/user/services/{s['id']}'>管理</a>"
+            + (f"<a class='btn btn-sm btn-primary' href='/user/services/{s['id']}/renew'>续费</a>"
+               if s["status"] != "terminated" else "")
+            + "</td>")
     body = f"""
 <div class="dash">{_user_nav('services')}
   <div class="dash-main">
@@ -924,6 +1074,7 @@ def user_service_detail(ctx):
     <div><span>配置</span><b>{service['cpu']} 核 / {service['memory_mb'] // 1024} GB / {service['disk_gb']} GB</b></div>
     <div><span>带宽</span><b>{service['bandwidth_mbps']} Mbps</b></div>
     <div><span>已用流量</span><b>{service['used_traffic_gb']} / {service['traffic_gb']} GB</b></div>
+    <div><span>流量重置</span><b>{_traffic_reset_text(service, store)}</b></div>
     <div><span>到期时间</span><b>{core.fmt_time(service['expire_at'])}（{core.days_left(service['expire_at'])} 天）</b></div>
   </div>
   <div class="btn-row">
@@ -933,7 +1084,7 @@ def user_service_detail(ctx):
       <input type="hidden" name="action" value="stop"><button class="btn btn-sm" type="submit">关机</button></form>
     <form method="post" action="/user/services/{service['id']}/power">{csrf_field(ctx)}
       <input type="hidden" name="action" value="reboot"><button class="btn btn-sm" type="submit">重启</button></form>
-    <a class="btn btn-primary btn-sm" href="/order/new?plan={service['plan_id']}&months=1">续费 / 升级</a>
+    <a class="btn btn-primary btn-sm" href="/user/services/{service['id']}/renew">续费</a>
   </div>
 </section>
 <section class="panel">
@@ -979,13 +1130,14 @@ def user_orders(ctx):
     for o in orders:
         rows.append(
             f"<td><a href='/order/{o['order_no']}'>{core.esc(o['order_no'])}</a></td>"
+            f"<td>{core.esc(_order_kind_label(o))}</td>"
             f"<td>{core.esc(o.get('plan_name') or '-')}</td><td>{o['months']} 个月</td>"
             f"<td>¥{money(o['total_cents'])}</td><td>{status_pill(o['status'])}</td>"
             f"<td>{core.fmt_time(o['created_at'], '%Y-%m-%d %H:%M')}</td>"
             f"<td>{('<a class=\"btn btn-sm btn-primary\" href=\"/pay/' + o['order_no'] + '\">支付</a>') if o['status'] == 'pending' else ''}</td>")
     body = f"""<div class="dash">{_user_nav('orders')}<div class="dash-main">
 <div class="page-head"><h1>我的订单</h1></div>
-{table(['订单号', '套餐', '周期', '金额', '状态', '下单时间', ''], rows, '暂无订单')}
+{table(['订单号', '类型', '套餐', '周期', '金额', '状态', '下单时间', ''], rows, '暂无订单')}
 </div></div>"""
     return _ok(ctx, "我的订单", body, wide=True)
 

@@ -577,6 +577,7 @@ def main() -> int:
 
         # 模拟回调入账（等价 epay_notify 里的 _after_paid 分流）
         sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from app import core
         from app import views_shop as _vs
         from app.store import Store as _St2
         _st2 = _St2(data_dir=data_dir)   # 注意：第一个位置参数是 db 路径，不是目录
@@ -591,6 +592,175 @@ def main() -> int:
         check("充值流水有记录", bool(_log) and _log["amount_cents"] == 10000,
               "log=%s" % (_log["reason"] if _log else "none"))
         _st2.conn.close()   # Store 没有 close()，只关线程连接
+
+        # 阶段 17：自助续费 / 到期提醒 / 流量按月重置
+        _st3 = _St2(data_dir=data_dir)
+        _u3 = _st3.q1("SELECT * FROM users WHERE email='rc@kj.test'")
+        _plan3 = _st3.q1("SELECT * FROM plans WHERE status='active' ORDER BY id LIMIT 1")
+        _svc3 = _st3.service_create(
+            _u3["id"], _plan3,
+            {"id": 0, "order_no": "SMOKE-RENEW-1", "os_name": "Ubuntu 22.04"}, 1,
+            ip="203.0.113.77", status="active")
+        _sid3 = _svc3["id"]
+        _expire_before = _st3.service_by_id(_sid3)["expire_at"]
+
+        # 17.1 续费单落库，类型 renew，带 service_id
+        _ro = _st3.renew_order_create(_u3["id"], _st3.service_by_id(_sid3), _plan3, 3)
+        check("续费单类型是 renew", _ro.get("type") == "renew", "type=%s" % _ro.get("type"))
+        check("续费单带 service_id", int(_ro.get("service_id") or 0) == _sid3,
+              "service_id=%s sid=%s" % (_ro.get("service_id"), _sid3))
+        check("续费单周期 3 个月", int(_ro.get("months") or 0) == 3, "months=%s" % _ro.get("months"))
+        check("续费单金额 = 季价折算", int(_ro["total_cents"]) == _st3.plan_price(_plan3, 3),
+              "total=%s" % _ro["total_cents"])
+        check("续费单号以 RN 开头", str(_ro["order_no"]).startswith("RN"), "no=%s" % _ro["order_no"])
+
+        # 17.2 付款后自动续期（走 _after_paid 的 renew 分支）
+        class _FakeProv:
+            """只验证 _after_paid 有没有把 renew 单交给 provisioner。"""
+            def __init__(self, store):
+                self.store = store
+                self.called = []
+
+            def renew(self, sid, months, operator_id=None, via_order=None):
+                self.called.append((sid, months))
+                base = core.parse_time(self.store.service_by_id(sid)["expire_at"]) or core.now()
+                new_expire = core.add_months(max(base, core.now()), months).strftime("%Y-%m-%d %H:%M:%S")
+                self.store.service_update(sid, expire_at=new_expire, remind_at=None)
+                return True, "续费成功，到期时间 %s" % new_expire
+
+            def enqueue(self, order_no):
+                self.called.append(("enqueue", order_no))
+
+        _prov = _FakeProv(_st3)
+        _vs._after_paid(_st3, {"provisioner": _prov}, _ro["order_no"])
+        check("续费单交给 provisioner", _prov.called == [(_sid3, 3)], "called=%s" % (_prov.called,))
+        _expire_after = _st3.service_by_id(_sid3)["expire_at"]
+        check("到期时间往后顺延", _expire_after > _expire_before,
+              "before=%s after=%s" % (_expire_before, _expire_after))
+
+        # 17.3 续费页与按钮（真实 HTTP）
+        _c17 = Client(PORT)
+        _c17.get("/login")
+        _c17.post("/login", {"login": "rc@kj.test", "password": "RcPass12345"})
+        s, _h, b = _c17.get("/user/services/%d" % _sid3)
+        check("实例详情续费按钮指向续费页", ("/user/services/%d/renew" % _sid3) in b,
+              "len=%d" % len(b))
+        check("实例详情不再跳下单页买新机", ("/order/new?plan=" not in b), "len=%d" % len(b))
+        s, _h, b = _c17.get("/user/services/%d/renew" % _sid3)
+        check("续费页可打开", s == 200 and "选择时长" in b, "status=%s" % s)
+        check("续费页四档时长", b.count('name="months"') == 4, "count=%d" % b.count('name="months"'))
+        check("续费页说明顺延不新建", "不会新建机器" in b, "len=%d" % len(b))
+        s, _h, _b = _c17.post("/user/services/%d/renew" % _sid3, {"months": "12"})
+        check("续费提交跳支付页", s == 302, "status=%s" % s)
+        _last = _st3.q1("SELECT * FROM orders WHERE type='renew' ORDER BY id DESC LIMIT 1")
+        check("新续费单是 12 个月", int(_last["months"]) == 12, "months=%s" % _last["months"])
+
+        # 17.4 到期提醒：同一到期周期只发一次
+        _soon = (core.now() + core.timedelta(days=2)).strftime("%Y-%m-%d %H:%M:%S")
+        _st3.service_update(_sid3, expire_at=_soon, remind_at=None, status="active")
+        from app.provision import Provisioner as _Prov
+        _pv = _Prov(_st3)
+        _n1 = _pv.remind_expiring(3)
+        check("到期前 3 天会提醒", _n1 >= 1, "sent=%d" % _n1)
+        _n2 = _pv.remind_expiring(3)
+        check("同一周期不重复提醒", _n2 == 0, "second=%d" % _n2)
+        _reminded = _st3.service_by_id(_sid3).get("remind_at")
+        check("remind_at 已记录", bool(_reminded), "remind_at=%s" % _reminded)
+
+        # 17.5 流量按月重置
+        _st3.service_update(_sid3, used_traffic_gb=12.5)
+        _st3.x("UPDATE services SET traffic_reset_at=? WHERE id=?",
+               ((core.now() - core.timedelta(days=40)).strftime("%Y-%m-%d %H:%M:%S"), _sid3))
+        _r1 = _pv.reset_monthly_traffic(30)
+        check("超 30 天会重置流量", _r1 >= 1, "reset=%d" % _r1)
+        check("流量已清零", float(_st3.service_by_id(_sid3)["used_traffic_gb"]) == 0.0,
+              "used=%s" % _st3.service_by_id(_sid3)["used_traffic_gb"])
+        _r2 = _pv.reset_monthly_traffic(30)
+        check("刚重置过不会立刻再清", _r2 == 0, "second=%d" % _r2)
+
+        # 17.6 订单类型标签
+        check("续费单在用户订单列表显示续费",
+              "续费" in _vs._order_kind_label({"type": "renew"}),
+              "label=%s" % _vs._order_kind_label({"type": "renew"}))
+        check("充值单显示余额充值",
+              _vs._order_kind_label({"type": "recharge"}) == "余额充值",
+              "label=%s" % _vs._order_kind_label({"type": "recharge"}))
+        _st3.conn.close()
+
+        # 阶段 18：续费退款扣回时长 / 优惠码提示 / 资料邮箱校验
+        _st4 = _St2(data_dir=data_dir)
+        _u4 = _st4.q1("SELECT * FROM users WHERE email='rc@kj.test'")
+        _plan4 = _st4.q1("SELECT * FROM plans WHERE status='active' ORDER BY id LIMIT 1")
+        _svc4 = _st4.service_create(_u4["id"], _plan4,
+                                    {"id": 0, "order_no": "SMOKE-RB-1"}, 1,
+                                    ip="203.0.113.88", status="active")
+        _sid4 = _svc4["id"]
+        _exp_before = _st4.service_by_id(_sid4)["expire_at"]
+        from app.provision import Provisioner as _Prov2
+        _pv2 = _Prov2(_st4)
+
+        # 18.1 续费 +3 月 → 退款扣回 -3 月
+        _ok4, _ = _pv2.renew(_sid4, 3, _u4["id"])
+        _exp_mid = _st4.service_by_id(_sid4)["expire_at"]
+        check("续费后到期更晚", _exp_mid > _exp_before, "%s -> %s" % (_exp_before, _exp_mid))
+        _ok5, _m5 = _pv2.rollback_renew(_sid4, 3, _u4["id"])
+        _exp_back = _st4.service_by_id(_sid4)["expire_at"]
+        check("退款扣回时长", _ok5 and _exp_back == _exp_before,
+              "back=%s before=%s" % (_exp_back, _exp_before))
+
+        # 18.2 扣回不会扣成负数时间（最多扣到当前）
+        _ok6, _m6 = _pv2.rollback_renew(_sid4, 36, _u4["id"])
+        _exp_floor = _st4.service_by_id(_sid4)["expire_at"]
+        check("扣回不会早于当前时间", _ok6 and _exp_floor >= core.now_str()[:16],
+              "expire=%s now=%s" % (_exp_floor, core.now_str()[:16]))
+        _st4.service_update(_sid4, status="active")
+
+        # 18.3 结算页优惠码提示
+        _st4.x("INSERT INTO coupons(code, kind, value, min_cents, max_uses, used, per_user, status, created_at)"
+               " VALUES(?,?,?,?,?,?,?,?,?)",
+               ("SMOKE10", "percent", 1000, 0, 0, 0, 1, "active", core.now_str()))
+        _hint = _vs._available_coupon_hint(_st4, _u4["id"])
+        check("优惠码提示列出可用券", "SMOKE10" in _hint and "折扣" in _hint, "hint=%s" % _hint)
+        _st4.x("UPDATE users SET realname='冒烟测试', realname_status='approved' WHERE id=?",
+               (_u4["id"],))
+        _c18 = Client(PORT)
+        _c18.get("/login")
+        _c18.post("/login", {"login": "rc@kj.test", "password": "RcPass12345"})
+        s, _h, b = _c18.get("/order/new?plan=%d&months=1" % _plan4["id"])
+        check("结算页显示可用优惠码", "SMOKE10" in b, "status=%s len=%d" % (s, len(b)))
+
+        # 18.4 资料页邮箱格式校验（填错不能把自己锁在门外）
+        s, _h, _b = _c18.post("/user/profile", {"name": "改个名", "email": "not-an-email"})
+        check("资料页拒绝非法邮箱", s == 302, "status=%s" % s)
+        _u4b = _st4.q1("SELECT email, name FROM users WHERE id=?", (_u4["id"],))
+        check("非法邮箱没写进库", _u4b["email"] == "rc@kj.test", "email=%s" % _u4b["email"])
+        s, _h, _b = _c18.post("/user/profile", {"name": "改个名", "email": "taken@kj.test"})
+        _u4c = _st4.q1("SELECT name FROM users WHERE id=?", (_u4["id"],))
+        check("资料页正常改名", _u4c["name"] == "改个名", "name=%s" % _u4c["name"])
+
+        # 18.5 实例列表有续费快捷入口
+        s, _h, b = _c18.get("/user/services")
+        check("实例列表有续费按钮", ("/user/services/%d/renew" % _sid4) in b, "len=%d" % len(b))
+
+        # 18.6 续费单退款走后台会扣回时长（端到端）
+        _ro2 = _st4.renew_order_create(_u4["id"], _st4.service_by_id(_sid4), _plan4, 1)
+        _st4.order_set_status(_ro2["order_no"], "paid")
+        _pv2.renew(_sid4, 1, _u4["id"])
+        _exp_r = _st4.service_by_id(_sid4)["expire_at"]
+        _ca = Client(PORT)
+        _ca.get("/admin/login")
+        _ca.post("/admin/login", {"login": ADMIN_MAIL, "password": ADMIN_PASS})
+        _ca.get("/admin/orders/" + _ro2["order_no"])
+        _ca.post("/admin/orders/%s/refund" % _ro2["order_no"], {"reason": "冒烟测试退款"})
+        _st4b = _St2(data_dir=data_dir)
+        _ro2b = _st4b.q1("SELECT status FROM orders WHERE order_no=?", (_ro2["order_no"],))
+        _exp_r2 = _st4b.service_by_id(_sid4)["expire_at"]
+        check("后台退款把续费单标为已退款", _ro2b["status"] == "refunded",
+              "status=%s" % (_ro2b["status"],))
+        check("后台退续费单会扣回时长", _exp_r2 < _exp_r,
+              "before=%s after=%s" % (_exp_r, _exp_r2))
+        _st4b.conn.close()
+        _st4.conn.close()
 
     except Exception:  # noqa: BLE001
         traceback.print_exc()

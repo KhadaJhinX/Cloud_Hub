@@ -81,6 +81,8 @@ def _register_routes() -> None:
     route("GET", r"/user/services", views_shop.user_services, "user")
     route("GET", r"/user/services/(?P<sid>\d+)", views_shop.user_service_detail, "user")
     route("POST", r"/user/services/(?P<sid>\d+)/power", views_shop.user_service_power, "user")
+    route("GET", r"/user/services/(?P<sid>\d+)/renew", views_shop.user_service_renew, "user")
+    route("POST", r"/user/services/(?P<sid>\d+)/renew", views_shop.user_service_renew_submit, "user")
     route("POST", r"/user/services/(?P<sid>\d+)/reinstall", views_shop.user_service_reinstall, "user")
     route("GET", r"/user/orders", views_shop.user_orders, "user")
     route("GET", r"/user/balance", views_shop.user_balance, "user")

@@ -13,7 +13,7 @@ import queue
 import threading
 import traceback
 
-from . import core
+from . import core, mailer
 from .drivers import get_driver
 
 
@@ -154,11 +154,37 @@ class Provisioner:
             return False, msg
         base = core.parse_time(service.get("expire_at")) or core.now()
         new_expire = core.add_months(max(base, core.now()), months).strftime("%Y-%m-%d %H:%M:%S")
-        self.store.service_update(service_id, expire_at=new_expire,
+        self.store.service_update(service_id, expire_at=new_expire, remind_at=None,
                                   status="active" if service.get("status") == "suspended" else service.get("status"))
         self.store.audit(operator_id or service["user_id"], "renew", service["service_no"],
                          "+%d 月 -> %s" % (months, new_expire))
         return True, "续费成功，到期时间 %s" % new_expire
+
+    def rollback_renew(self, service_id: int, months: int, operator_id=None) -> tuple[bool, str]:
+        """续费单退款时把加的时间扣回去。
+
+        扣到「不超过当前时间」为止（最多扣成已过期，不会扣成负数月的荒唐值）；
+        如果扣完已经过期，状态跟着改成 suspended，跟到期巡检的口径一致。
+        """
+        months = max(1, core.safe_int(months, 1))
+        service = self.store.service_by_id(service_id)
+        if not service:
+            return False, "实例不存在"
+        base = core.parse_time(service.get("expire_at"))
+        if not base:
+            return False, "实例没有到期时间"
+        new_expire = core.add_months(base, -months)
+        floor = core.now()
+        if new_expire < floor:
+            new_expire = floor
+        status = service.get("status")
+        if new_expire <= floor and status == "active":
+            status = "suspended"
+        self.store.service_update(service_id, expire_at=new_expire.strftime("%Y-%m-%d %H:%M:%S"),
+                                  remind_at=None, status=status)
+        self.store.audit(operator_id or service["user_id"], "renew_rollback", service["service_no"],
+                         "-%d 月 -> %s" % (months, new_expire.strftime("%Y-%m-%d %H:%M:%S")))
+        return True, "已扣回 %d 个月，到期时间 %s" % (months, new_expire.strftime("%Y-%m-%d %H:%M:%S"))
 
     def destroy(self, service_id: int, operator_id=None, release_upstream: bool = True) -> tuple[bool, str]:
         service, driver = self._service_ctx(service_id)
@@ -173,10 +199,81 @@ class Provisioner:
         return True, msg
 
     # ------------------------------------------------------------ 巡检
+    def remind_expiring(self, days: int = 3) -> int:
+        """到期前 N 天发一封提醒邮件。同一到期周期只发一次（靠 services.remind_at 去重）。
+
+        发信失败也写 remind_at，避免每 10 分钟重试轰炸（失败会打日志，运营能看见）。
+        """
+        days = max(1, core.safe_int(days, 3))
+        now = core.now()
+        deadline = (now + core.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+        rows = self.store.q(
+            "SELECT s.*, u.email, u.name AS user_name FROM services s"
+            " LEFT JOIN users u ON u.id = s.user_id"
+            " WHERE s.status='active' AND s.expire_at > ? AND s.expire_at <= ?"
+            # 提醒窗口是「到期前 N 天」；remind_at 早于窗口起点才说明这轮还没提醒过
+            "   AND (s.remind_at IS NULL OR s.remind_at < datetime(s.expire_at, ?))",
+            (now_str, deadline, "-%d days" % days))
+        sent = 0
+        site = self.store.get("site_name") or "KJ云主机"
+        site_url = (self.store.get("site_url") or "").rstrip("/")
+        for row in rows:
+            left = core.days_left(row["expire_at"])
+            subject = "【%s】%s 还有 %s 天到期" % (site, row["service_no"], left)
+            body = (
+                "%s 你好：\n\n"
+                "你的云主机 %s（%s）将在 %s 到期，还有 %s 天。\n"
+                "到期后实例会被暂停，超过 7 天未续费将被销毁且数据不可恢复。\n\n"
+                "续费地址：%s/user/services/%s/renew\n\n"
+                "如果已经续费，请忽略这封邮件。\n"
+            ) % (row["user_name"] or "用户", row["name"], row["service_no"],
+                 row["expire_at"], left, site_url, row["id"])
+            ok, msg = mailer.send_mail(self.store, row["email"] or "", subject, body)
+            if not ok:
+                core.log("到期提醒发信失败 %s（%s）：%s"
+                         % (row["service_no"], row["email"] or "无邮箱", msg), "WARN")
+            self.store.x("UPDATE services SET remind_at=? WHERE id=?", (now_str, row["id"]))
+            self.store.audit(row["user_id"], "expire_remind", row["service_no"],
+                             "%s 天，发信%s" % (left, "成功" if ok else "失败"))
+            sent += 1
+        return sent
+
+    def reset_monthly_traffic(self, days: int = 30) -> int:
+        """流量按月清零：距上次重置满 N 天就把 used_traffic_gb 归零。
+
+        用「上次重置时间 + N 天」判断而不是自然月，避开 2 月/31 天边界；
+        新建实例 traffic_reset_at 为空，第一次巡检补上（不会误清，此时用量本来就是 0）。
+        """
+        days = max(1, core.safe_int(days, 30))
+        now = core.now()
+        cutoff = (now - core.timedelta(days=days)).strftime("%Y-%m-%d %H:%M:%S")
+        now_str = now.strftime("%Y-%m-%d %H:%M:%S")
+        rows = self.store.q(
+            "SELECT id, user_id, service_no, used_traffic_gb FROM services"
+            " WHERE status IN ('active','suspended')"
+            "   AND (traffic_reset_at IS NULL OR traffic_reset_at <= ?)",
+            (cutoff,))
+        done = 0
+        for row in rows:
+            used = core.safe_float(row["used_traffic_gb"])
+            if used > 0:
+                self.store.audit(row["user_id"], "traffic_reset", row["service_no"],
+                                 "清零 %.2f GB" % used)
+            self.store.x(
+                "UPDATE services SET used_traffic_gb=0, traffic_reset_at=? WHERE id=?",
+                (now_str, row["id"]))
+            done += 1
+        return done
+
     def expire_check(self) -> dict:
         """到期处理：到期前 3 天提醒、到期即暂停、超 7 天销毁。由主循环每 10 分钟调用。"""
         now_str = core.now_str()
-        marked = {"suspend": 0, "terminate": 0}
+        marked = {"suspend": 0, "terminate": 0, "remind": 0}
+        try:
+            marked["remind"] = self.remind_expiring(self.store.get_int("expire_remind_days", 3))
+        except Exception as exc:  # noqa: BLE001
+            core.log("到期提醒失败：%s" % exc, "ERROR")
         rows = self.store.q(
             "SELECT * FROM services WHERE status='active' AND expire_at <= ?", (now_str,))
         for row in rows:

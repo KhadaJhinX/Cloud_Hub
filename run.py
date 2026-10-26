@@ -51,8 +51,16 @@ def maintenance_loop(store: Store, provisioner, interval: int, stop: threading.E
             if changed:
                 core.log("到期实例状态更新 %d 台（暂停 %d / 销毁 %d）"
                          % (changed, marked.get("suspend", 0), marked.get("terminate", 0)))
+            if int(marked.get("remind", 0)):
+                core.log("到期提醒已发出 %d 封" % int(marked.get("remind", 0)))
         except Exception as exc:  # noqa: BLE001
             core.log("到期检查失败：%s" % exc, "ERROR")
+        try:
+            reset = provisioner.reset_monthly_traffic(store.get_int("traffic_reset_days", 30))
+            if reset:
+                core.log("流量按月重置 %d 台" % reset)
+        except Exception as exc:  # noqa: BLE001
+            core.log("流量重置失败：%s" % exc, "ERROR")
         try:
             store.session_cleanup()
         except Exception as exc:  # noqa: BLE001
