@@ -528,6 +528,69 @@ def main() -> int:
         _con.close()
         check("微信支付开关默认关闭",
               (_row[0] if _row else "0") == "0", "epay_wxpay=%s" % (_row[0] if _row else "none"))
+        # 阶段 16：余额充值（建充值单 → 回调加余额 → 防重复入账）
+        # 测试环境没配网关，充值表单不渲染 —— 先塞一套假的 epay 配置
+        _c = sqlite3.connect(db_path, timeout=10)
+        _epay_cfg = (("epay_url", "https://epay.example.test"), ("epay_api_url", ""),
+                     ("epay_pid", "1001"), ("epay_key", "TESTKEY123456"),
+                     ("epay_alipay", "1"), ("epay_sign_style", "legacy"))
+        for _k, _v in _epay_cfg:
+            _c.execute("INSERT INTO settings(key, value) VALUES(?, ?)"
+                       " ON CONFLICT(key) DO UPDATE SET value=excluded.value", (_k, _v))
+        _c.commit()
+        _c.close()
+        c16 = Client(PORT)
+        c16.get("/register")
+        c16.post("/register", {"login": "rc@kj.test", "password": "RcPass12345",
+                               "password2": "RcPass12345", "agree": "1"})
+        s, _h, b = c16.get("/user/balance")
+        check("余额页有充值入口", "/user/recharge" in b and "充值余额" in b,
+              "status=%s len=%d" % (s, len(b)))
+        s, _h, b = c16.get("/user/recharge")
+        check("充值页可打开", s == 200 and "选择充值金额" in b, "status=%s" % s)
+        check("充值页有预设金额", b.count('name="amount"') >= 5, "count=%d" % b.count('name="amount"'))
+        check("充值页有自定义金额", 'name="amount_custom"' in b, "len=%d" % len(b))
+
+        # 金额校验：0 / 负数 / 超上限都要被挡
+        for bad in ("0", "-5", "99999"):
+            cc = Client(PORT)
+            cc.get("/login")
+            cc.post("/login", {"login": "rc@kj.test", "password": "RcPass12345"})
+            cc.get("/user/recharge")
+            s, _h, _b = cc.post("/user/recharge", {"amount_custom": bad})
+            check("充值金额 %s 被拒" % bad, s == 302, "status=%s" % s)
+
+        # 建单：跳网关（302），订单落库 type=recharge
+        cc = Client(PORT)
+        cc.get("/login")
+        cc.post("/login", {"login": "rc@kj.test", "password": "RcPass12345"})
+        cc.get("/user/recharge")
+        s, h, _b = cc.post("/user/recharge", {"amount": "100"})
+        check("充值提交跳转网关", s == 302, "status=%s" % s)
+        con = sqlite3.connect(db_path, timeout=10)
+        row = con.execute("SELECT order_no, type, total_cents FROM orders"
+                          " WHERE type='recharge' ORDER BY id DESC LIMIT 1").fetchone()
+        check("充值单已入库", bool(row) and row[1] == "recharge" and row[2] == 10000, "row=%s" % (row,))
+        order_no = row[0] if row else ""
+        before = con.execute("SELECT balance_cents FROM users WHERE email='rc@kj.test'").fetchone()[0]
+        con.close()
+
+        # 模拟回调入账（等价 epay_notify 里的 _after_paid 分流）
+        sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        from app import views_shop as _vs
+        from app.store import Store as _St2
+        _st2 = _St2(data_dir=data_dir)   # 注意：第一个位置参数是 db 路径，不是目录
+        _u = _st2.q1("SELECT * FROM users WHERE email='rc@kj.test'")
+        _vs._after_paid(_st2, {"provisioner": None}, order_no)
+        _after = _st2.q1("SELECT balance_cents FROM users WHERE id=?", (_u["id"],))["balance_cents"]
+        check("充值到账加余额", _after - before == 10000, "before=%s after=%s" % (before, _after))
+        _vs._after_paid(_st2, {"provisioner": None}, order_no)   # 重复回调
+        _again = _st2.q1("SELECT balance_cents FROM users WHERE id=?", (_u["id"],))["balance_cents"]
+        check("重复回调不重复加钱", _again == _after, "after=%s again=%s" % (_after, _again))
+        _log = _st2.q1("SELECT * FROM balance_logs WHERE ref=? ORDER BY id DESC LIMIT 1", (order_no,))
+        check("充值流水有记录", bool(_log) and _log["amount_cents"] == 10000,
+              "log=%s" % (_log["reason"] if _log else "none"))
+        _st2.conn.close()   # Store 没有 close()，只关线程连接
 
     except Exception:  # noqa: BLE001
         traceback.print_exc()

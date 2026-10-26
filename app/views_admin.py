@@ -13,7 +13,7 @@ import os
 import sqlite3
 import urllib.parse
 
-from . import core
+from . import core, views_shop
 from .drivers import driver_choices, get_driver
 from .views_common import (csrf_field, empty_state, field, money, pill, realname_pill, redirect,
                            redirect_with, render, stat_card, status_pill, table)
@@ -254,7 +254,7 @@ def dashboard(ctx):
             "<td>%s<div class='muted small'>%s</div></td>"
             "<td>%s</td><td>¥%s</td><td>%s</td><td>%s</td>"
             % (core.esc(order["order_no"]), core.esc(order["order_no"]),
-               core.esc(order.get("plan_name") or "-"), core.esc(order.get("email") or "-"),
+               core.esc(_order_title(order)), core.esc(order.get("email") or "-"),
                "%d 个月" % core.safe_int(order.get("months"), 1), money(order.get("total_cents")),
                status_pill(order.get("status")), core.fmt_time(order.get("created_at"))))
 
@@ -287,6 +287,13 @@ def dashboard(ctx):
 
 # ---------------------------------------------------------------- 订单
 
+def _order_title(order: dict) -> str:
+    """订单列表/详情里那一列的名字：购买单是套餐名，充值单写「余额充值」。"""
+    if order.get("type") == "recharge":
+        return "余额充值"
+    return order.get("plan_name") or "-"
+
+
 def orders_page(ctx):
     store = ctx["store"]
     query = ctx["query"]
@@ -309,7 +316,7 @@ def orders_page(ctx):
             "<td>%s</td><td>¥%s</td><td>%s</td><td>%s</td>"
             % (core.esc(order["order_no"]), core.esc(order["order_no"]),
                core.esc(order.get("pay_trade_no") or "-"),
-               core.esc(order.get("plan_name") or "-"), core.esc(order.get("email") or "-"),
+               core.esc(_order_title(order)), core.esc(order.get("email") or "-"),
                "%d 个月" % core.safe_int(order.get("months"), 1),
                money(order.get("total_cents")), status_pill(order.get("status")),
                core.fmt_time(order.get("created_at"))))
@@ -379,6 +386,11 @@ def order_detail(ctx):
                  ("IP", core.esc(service.get('ip') or '待分配')), ("到期", core.fmt_time(service.get('expire_at')))])}
 </section>"""
 
+    is_recharge = order.get("type") == "recharge"
+    provision_btn = ("" if is_recharge else
+                     '<form method="post" action="/admin/orders/%s/provision">%s'
+                     '<button class="btn btn-sm" type="submit">重新触发开通</button></form>'
+                     % (core.esc(order_no), csrf_field(ctx)))
     body = f"""<div class="page-head"><h1>订单 {core.esc(order['order_no'])}</h1>
 <div class="btn-row">{status_pill(order.get('status'))}</div></div>
 {alert}
@@ -387,8 +399,7 @@ def order_detail(ctx):
     <div class="btn-row">
       <form method="post" action="/admin/orders/{core.esc(order_no)}/markpaid">{csrf_field(ctx)}
         <button class="btn btn-sm btn-primary" type="submit" onclick="return confirm('确认手动标记为已支付？')">标记已支付</button></form>
-      <form method="post" action="/admin/orders/{core.esc(order_no)}/provision">{csrf_field(ctx)}
-        <button class="btn btn-sm" type="submit">重新触发开通</button></form>
+      {provision_btn}
       <a class="btn btn-sm btn-ghost" href="/admin/orders">返回列表</a>
     </div>
   </div>
@@ -433,7 +444,10 @@ def order_mark_paid(ctx):
         return redirect_with(store, "/admin/orders/" + order_no, "warn", "该订单已支付，无需重复标记")
     store.order_mark_paid(order_no, "ADMIN-" + core.gen_short(6), "manual", "admin-manual")
     store.audit(ctx["user"]["id"], "order_mark_paid", order_no, "manual", ctx["ip"])
-    return redirect_with(store, "/admin/orders/" + order_no, "ok", "已标记为已支付")
+    # 充值单要真的把钱加进余额（购买单则入队开通），统一走 views_shop 的分流
+    views_shop._after_paid(store, ctx, order_no)
+    tip = "已标记为已支付，余额已到账" if order.get("type") == "recharge" else "已标记为已支付"
+    return redirect_with(store, "/admin/orders/" + order_no, "ok", tip)
 
 
 def order_provision(ctx):
@@ -771,7 +785,7 @@ def user_detail(ctx):
     order_rows = [
         "<td><a href='/admin/orders/%s'>%s</a></td><td>%s</td><td>¥%s</td><td>%s</td><td>%s</td>"
         % (core.esc(order["order_no"]), core.esc(order["order_no"]),
-           core.esc(order.get("plan_name") or "-"), money(order.get("total_cents")),
+           core.esc(_order_title(order)), money(order.get("total_cents")),
            status_pill(order.get("status")), core.fmt_time(order.get("created_at")))
         for order in orders]
     service_rows = [

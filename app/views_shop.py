@@ -506,7 +506,19 @@ def pay_check(ctx):
 
 
 def _after_paid(store, ctx, order_no: str) -> None:
-    """支付成功后：入队开通（人工开通则停在待开通）。"""
+    """支付成功后的分流：充值单加余额，购买单入队开通。"""
+    order = store.order_by_no(order_no)
+    if not order:
+        return
+    if order.get("type") == "recharge":
+        # 回调可能重复到达（notify + return 各来一次），靠 ref 唯一性防重复加钱
+        if store.balance_log_exists(order_no):
+            core.log("充值单 %s 已入过账，跳过" % order_no)
+            return
+        store.user_balance_add(order["user_id"], core.safe_int(order["total_cents"]),
+                               "余额充值 %s" % order_no, order_no)
+        core.log("余额充值到账：%s ¥%s" % (order_no, core.money(order["total_cents"])))
+        return
     if store.get_bool("auto_provision", True):
         try:
             ctx["provisioner"].enqueue(order_no)
@@ -978,6 +990,74 @@ def user_orders(ctx):
     return _ok(ctx, "我的订单", body, wide=True)
 
 
+RECHARGE_PRESETS = (10, 50, 100, 200, 500, 1000)
+RECHARGE_MIN_CENTS = 100          # 最低 1 元
+RECHARGE_MAX_CENTS = 500000       # 单笔上限 5000 元
+
+
+def user_recharge(ctx):
+    """充值页：选金额 → 走支付宝扫码 → 回调加余额。"""
+    store = ctx["store"]
+    user = ctx["user"]
+    epay = ctx["epay"]
+    cards = "".join(
+        '<label class="pay-method"><input type="radio" name="amount" value="%d"%s>'
+        '<span class="pm-name">¥%d</span></label>' % (yuan, " checked" if i == 1 else "", yuan)
+        for i, yuan in enumerate(RECHARGE_PRESETS))
+    if epay.configured:
+        pay_hint = ('<p class="muted small">付款成功后余额自动到账，通常几秒内；'
+                    '若长时间未到账，可在「余额明细」里查看，或提交工单。</p>')
+        pay_form = f"""<form method="post" action="/user/recharge" class="form-grid">
+      {csrf_field(ctx)}
+      <div class="recharge-grid">{cards}</div>
+      {field('其他金额（元）', 'amount_custom', '', placeholder='如 30，最低 1 元，单笔上限 5000')}
+      <button class="btn btn-primary" type="submit">去支付宝扫码支付</button>
+    </form>"""
+    else:
+        pay_hint = '<p class="muted small">在线支付暂未配置，请联系客服充值。</p>'
+        pay_form = ""
+    body = f"""<div class="dash">{_user_nav('balance')}<div class="dash-main">
+<div class="page-head"><h1>余额充值</h1><p class="muted">充值后可直接用余额下单，无需每次扫码。</p></div>
+<div class="stat-grid">{stat_card('当前余额', '¥' + money(user.get('balance_cents')), '可直接用于下单', 'accent')}</div>
+<section class="panel">
+  <h3>选择充值金额</h3>
+  {pay_form}
+  {pay_hint}
+</section>
+<p class="muted small"><a href="/user/balance">← 返回余额明细</a></p>
+</div></div>"""
+    return _ok(ctx, "余额充值", body, wide=True)
+
+
+def user_recharge_submit(ctx):
+    """建充值单 → 跳支付宝。"""
+    store = ctx["store"]
+    user = ctx["user"]
+    epay = ctx["epay"]
+    if not epay.configured:
+        return redirect_with(store, "/user/recharge", "danger", "在线支付未配置，请联系客服充值")
+    raw = (ctx["form"].get("amount_custom") or "").strip()
+    if not raw:
+        raw = (ctx["form"].get("amount") or "").strip()
+    if not raw:
+        return redirect_with(store, "/user/recharge", "danger", "请选择或填写充值金额")
+    cents = core.yuan_to_cents(raw)
+    if cents <= 0:
+        return redirect_with(store, "/user/recharge", "danger", "充值金额不正确：%s" % raw)
+    if cents < RECHARGE_MIN_CENTS:
+        return redirect_with(store, "/user/recharge", "danger", "单笔充值最低 ¥%s" % core.money(RECHARGE_MIN_CENTS))
+    if cents > RECHARGE_MAX_CENTS:
+        return redirect_with(store, "/user/recharge", "danger", "单笔充值最多 ¥%s" % core.money(RECHARGE_MAX_CENTS))
+    order = store.recharge_create(user["id"], cents)
+    root = (ctx["settings"].get("site_url") or "").rstrip("/")
+    if not root:
+        root = "https://%s" % (ctx["settings"].get("domain") or "")
+    url = epay.build_submit(order, "alipay", root + "/epay/notify", root + "/epay/return")
+    store.audit(user["id"], "recharge_start", order["order_no"], "¥" + core.money(cents), ctx["ip"])
+    core.log("发起余额充值：%s ¥%s" % (order["order_no"], core.money(cents)))
+    return redirect(url)
+
+
 def user_balance(ctx):
     store = ctx["store"]
     logs = store.q("SELECT * FROM balance_logs WHERE user_id=? ORDER BY id DESC LIMIT 100", (ctx["user"]["id"],))
@@ -987,9 +1067,11 @@ def user_balance(ctx):
     body = f"""<div class="dash">{_user_nav('balance')}<div class="dash-main">
 <div class="page-head"><h1>账户余额</h1></div>
 <div class="stat-grid">{stat_card('当前余额', '¥' + money(ctx['user'].get('balance_cents')), '可直接用于下单', 'accent')}</div>
-<section class="panel"><h3>余额明细</h3>
-{table(['时间', '变动', '余额', '说明'], rows, '暂无记录')}
-<p class="muted small">需要充值请联系客服，或在提交工单时说明金额。</p></section>
+<section class="panel">
+  <div class="panel-head"><h3>余额明细</h3>
+    <a class="btn btn-sm btn-primary" href="/user/recharge">充值余额</a></div>
+  {table(['时间', '变动', '余额', '说明'], rows, '暂无记录')}
+  <p class="muted small">充值走支付宝扫码，付款成功后自动到账。</p></section>
 </div></div>"""
     return _ok(ctx, "账户余额", body, wide=True)
 

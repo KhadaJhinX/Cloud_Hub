@@ -1050,3 +1050,8 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .notice-body { flex: 1 1 100%; flex-direction: column; gap: 7px; }
   .notice-more { margin-left: auto; }
 }
+
+/* 充值金额：横向换行排，不要竖向排一长列 */
+.recharge-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; margin: 14px 0 18px; }
+.recharge-grid .pay-method { margin: 0; justify-content: center; }
+.recharge-grid .pay-method .pm-name { font-size: 15px; font-weight: 600; }

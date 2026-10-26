@@ -897,6 +897,29 @@ class Store:
         )
         return self.order_by_id(oid)
 
+    def recharge_create(self, user_id: int, amount_cents: int, remark: str = "") -> dict:
+        """建一笔余额充值单（复用 orders 表，type='recharge'）。
+
+        充值单没有套餐、不触发开通；付款回调后由 views_shop._after_paid()
+        把金额加进 users.balance_cents。
+        """
+        order_no = core.gen_no("RC", 4)
+        now = core.now_str()
+        oid = self.x(
+            "INSERT INTO orders(order_no, user_id, type, status, amount_cents, discount_cents, total_cents,"
+            " plan_id, qty, months, coupon_code, os_name, hostname, remark, created_at, updated_at)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (order_no, user_id, "recharge", "pending", amount_cents, 0, amount_cents,
+             None, 1, 0, "", "", "", remark or "余额充值", now, now),
+        )
+        return self.order_by_id(oid)
+
+    def balance_log_exists(self, ref: str) -> bool:
+        """这笔外部单号是否已经入过账（防重复回调重复加钱）。"""
+        if not ref:
+            return False
+        return bool(self.q1("SELECT id FROM balance_logs WHERE ref=? LIMIT 1", (ref,)))
+
     def order_by_no(self, order_no: str) -> dict | None:
         return self.q1("SELECT * FROM orders WHERE order_no=?", (order_no,))
 
