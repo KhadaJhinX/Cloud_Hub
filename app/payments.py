@@ -16,7 +16,8 @@ import urllib.request
 
 from . import core
 
-TYPE_LABELS = {"alipay": "支付宝", "wxpay": "微信支付", "qqpay": "QQ 钱包", "unionpay": "云闪付"}
+# 本站只接支付宝当面付（上游 Pay_Hub 也只开了 alipay）
+TYPE_LABELS = {"alipay": "支付宝"}
 
 
 class EpayClient:
@@ -40,7 +41,7 @@ class EpayClient:
     def methods(self) -> list[dict]:
         out = []
         for method, label in TYPE_LABELS.items():
-            if self.store.get_bool("epay_" + method, method in ("alipay", "wxpay")):
+            if self.store.get_bool("epay_" + method, method == "alipay"):
                 out.append({"id": method, "label": label})
         return out
 

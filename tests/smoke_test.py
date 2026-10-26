@@ -508,6 +508,27 @@ def main() -> int:
               (m is None) or ("@" in m.group(1)) or (m.group(1) == ""),
               "value=%s" % (m.group(1) if m else "none"))
 
+        # 阶段 15：全站只接支付宝当面付，前台任何页面都不该再出现微信/QQ/云闪付
+        for path in ("/", "/products", "/help", "/login", "/register", "/forgot"):
+            s, _h, b = c_guest.get(path)
+            bad = [w for w in ("\u5fae\u4fe1", "QQ \u94b1\u5305", "\u4e91\u95ea\u4ed8") if w in b]
+            check("\u9875\u9762 %s \u4e0d\u63d0\u5fae\u4fe1/QQ/\u4e91\u95ea\u4ed8" % path, not bad,
+                  "status=%s \u547d\u4e2d=%s" % (s, bad))
+        # 支付方式只认支付宝（模块级常量，无需建 Store）
+        import sys as _sys
+        _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        if _root not in _sys.path:
+            _sys.path.insert(0, _root)
+        from app import payments as _pay
+        check("支付方式标签只有支付宝",
+              list(_pay.TYPE_LABELS) == ["alipay"], "labels=%s" % list(_pay.TYPE_LABELS))
+        # 微信开关必须默认关（服务进程占着库，这里只读不建 Store）
+        _con = sqlite3.connect(db_path, timeout=10)
+        _row = _con.execute("SELECT value FROM settings WHERE key='epay_wxpay'").fetchone()
+        _con.close()
+        check("微信支付开关默认关闭",
+              (_row[0] if _row else "0") == "0", "epay_wxpay=%s" % (_row[0] if _row else "none"))
+
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         FAIL.append("测试脚本异常")

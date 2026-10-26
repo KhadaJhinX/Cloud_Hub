@@ -299,7 +299,7 @@ DEFAULT_SETTINGS = {
     "epay_pid": "",
     "epay_key": "",
     "epay_alipay": "1",
-    "epay_wxpay": "1",
+    "epay_wxpay": "0",
     "epay_qqpay": "0",
     "manual_pay_text": "如需对公转账或线下付款，请提交工单联系客服。",
     "auto_provision": "1",

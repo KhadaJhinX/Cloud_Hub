@@ -1716,9 +1716,6 @@ def settings_page(ctx):
         field('商户密钥', 'epay_key', settings.get('epay_key') or '', type='password',
               hint='留空表示不修改'),
         field('启用支付宝', 'epay_alipay', settings.get('epay_alipay') or '1', options=FLAG_OPTIONS),
-        field('启用微信支付', 'epay_wxpay', settings.get('epay_wxpay') or '1', options=FLAG_OPTIONS),
-        field('启用 QQ 钱包', 'epay_qqpay', settings.get('epay_qqpay') or '0', options=FLAG_OPTIONS),
-        field('启用云闪付', 'epay_unionpay', settings.get('epay_unionpay') or '0', options=FLAG_OPTIONS),
     ])
     mail_block = "".join([
         field('启用邮件发送', 'smtp_enabled', settings.get('smtp_enabled') or '0', options=FLAG_OPTIONS),

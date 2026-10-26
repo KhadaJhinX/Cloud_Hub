@@ -1003,6 +1003,14 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .invite-box { flex-direction: column; align-items: stretch; }
   .invite-box code { text-align: center; font-size: 17px; }
   .nav-menu { min-width: 190px; }
+  /* 手机端把文字型链接的点击热区抬到 28px 以上（手指好点），
+     用负 margin 抵消上下 padding，视觉行高完全不变 */
+  .link-more, .notice-more, .news-item, .auth-alt a, .checkbox a {
+    display: inline-flex; align-items: center; min-height: 30px;
+  }
+  .link-more, .notice-more { padding: 5px 2px; margin: -5px -2px; }
+  .news-item { padding: 4px 0; margin: -4px 0; }
+  .checkbox a { padding: 6px 3px; margin: -6px -3px; }
 }
 
 /* ---------------------------------------------------------------- 首页公告条 */

@@ -114,7 +114,7 @@ def home(ctx):
 <section class="hero">
   <div class="hero-glow"></div>
   <div class="hero-inner">
-    <span class="hero-badge">即时开通 · 7×24 运维 · 支付宝/微信</span>
+    <span class="hero-badge">即时开通 · 7×24 运维 · 支付宝扫码</span>
     <h1>高性价比<span class="grad">云服务器</span><br>开箱即用，3 分钟上线</h1>
     <p class="hero-sub">{core.esc(ctx['settings'].get('site_notice') or '注册即享新人优惠，SSD 云盘 + 独享带宽')}</p>
     <div class="hero-actions">
@@ -291,7 +291,7 @@ def checkout(ctx):
     <div class="sum-row"><span>配置</span><b>{plan['cpu']}核 {plan['memory_mb'] // 1024}G {plan['disk_gb']}G</b></div>
     <div class="sum-row"><span>周期</span><b id="sum-months">{months} 个月</b></div>
     <div class="sum-row sum-total"><span>应付</span><b>¥<span id="sum-total">{money(amount)}</span></b></div>
-    <p class="muted small">支持余额支付与支付宝/微信扫码，支付后自动开通。</p>
+    <p class="muted small">支持余额支付与支付宝扫码，支付后自动开通。</p>
     <div class="trust-list">
       <span>✓ 即时开通</span><span>✓ 24 小时可退</span><span>✓ 工单支持</span>
     </div>
@@ -466,9 +466,8 @@ def pay_submit(ctx):
     if not epay.configured:
         return redirect_with(store, "/pay/" + order["order_no"], "danger",
                              "在线支付未配置（后台→设置→支付），可用余额支付")
-    pay_method = (ctx["form"].get("pay_type") or (epay.methods() or [{"id": "alipay"}])[0]["id"]).strip()
-    if method not in ("online",):
-        pay_method = method if method in ("alipay", "wxpay", "qqpay", "unionpay") else pay_method
+    # 本站只接支付宝当面付，不管前端传什么都按 alipay 走
+    pay_method = "alipay"
     root = (ctx["settings"].get("site_url") or "").rstrip("/")
     if not root:
         root = "https://%s" % (ctx["settings"].get("domain") or "")
@@ -498,7 +497,7 @@ def pay_check(ctx):
             or str(data.get("trade_status") or "").upper() in ("TRADE_SUCCESS", "TRADE_FINISHED"))
     if not paid:
         return redirect_with(store, "/pay/" + order["order_no"], "warn",
-                             "网关还没有收到这笔付款。若是微信/QQ/银联静态收款码，需客服人工核对，请提交工单或联系客服")
+                             "网关还没有收到这笔付款，请过一会儿再点一次；仍未到账请提交工单，我们会人工核对")
     store.order_mark_paid(order["order_no"], str(data.get("trade_no") or ""),
                           str(data.get("type") or ""), core.dump_json(data))
     _after_paid(store, ctx, order["order_no"])
@@ -580,7 +579,7 @@ def help_page(ctx):
     <ol class="steps steps-vertical">
       <li><b>注册账号</b>：邮箱注册，支持邀请码。</li>
       <li><b>选购套餐</b>：在「云服务器」页选择地域与配置。</li>
-      <li><b>支付订单</b>：余额或支付宝/微信扫码。</li>
+      <li><b>支付订单</b>：余额或支付宝扫码。</li>
       <li><b>等待开通</b>：自动开通通常 1 分钟内，人工开通 30 分钟内。</li>
       <li><b>登录使用</b>：在「我的云主机」查看 IP 与初始密码。</li>
     </ol>
