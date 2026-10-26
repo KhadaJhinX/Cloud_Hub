@@ -558,8 +558,18 @@ class Store:
             (limit, offset),
         )
 
-    def users_count(self) -> int:
-        return core.safe_int(self.scalar("SELECT COUNT(*) FROM users WHERE role='user'"))
+    def users_count(self, include_staff: bool = True) -> int:
+        """账号总数。
+
+        include_staff=True 时把管理员也算进来（管理员本来就是一个账号），
+        首页「注册用户」和后台「用户」都用这个口径，避免出现「明明有管理员
+        却显示 0 个用户」的怪现象。
+        """
+        if include_staff:
+            return core.safe_int(self.scalar(
+                "SELECT COUNT(*) FROM users WHERE status='active'"))
+        return core.safe_int(self.scalar(
+            "SELECT COUNT(*) FROM users WHERE role='user' AND status='active'"))
 
     # ------------------------------------------------------------ 实名认证
     def verify_of_user(self, user_id) -> dict | None:

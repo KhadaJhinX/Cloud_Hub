@@ -568,6 +568,16 @@ def main() -> int:
         check("顶栏下拉不重复「我的云主机」", '我的云主机' not in _top, _top[:120])
         check("顶栏下拉不重复「我的订单」", '我的订单' not in _top, _top[:120])
         check("顶栏下拉不重复「工单支持」", '工单支持' not in _top, _top[:120])
+        # 「注册用户」要把管理员也算进来（否则明明有管理员却显示 0 个）
+        _con2 = sqlite3.connect(os.path.join(data_dir, "cloud_hub.db"))
+        _tot = _con2.execute("SELECT COUNT(*) FROM users WHERE status='active'").fetchone()[0]
+        _con2.close()
+        _hb2 = c_guest.get("/")[2]
+        _pos = _hb2.find("注册用户")
+        _num = _hb2[max(0, _pos - 80):_pos]
+        check("首页注册用户数 = 账号总数", ("<%d+</strong>" % _tot) in _num or (">%d+<" % _tot) in _num,
+              "库里 active=%s，页面片段=%s" % (_tot, _num[-70:]))
+        check("首页注册用户不是 0", ">0+<" not in _num, _num[-70:])
 
         # 金额校验：0 / 负数 / 超上限都要被挡
         for bad in ("0", "-5", "99999"):
