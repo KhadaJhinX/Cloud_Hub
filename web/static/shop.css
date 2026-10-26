@@ -367,8 +367,11 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   margin-bottom: 16px; padding-bottom: 14px; border-bottom: 1px solid var(--line);
 }
 .panel-head h1, .panel-head h2, .panel-head h3 { margin: 0; }
-.panel-head a { font-size: 13px; color: var(--text-2); }
-.panel-head a:hover { color: var(--accent); }
+/* 只作用于「纯文字链接」，别把 .btn 按钮也染成灰字
+   （.panel-head a 的权重高于 .btn-primary，会把按钮白字压成 --text-2） */
+.panel-head a:not(.btn) { font-size: 13px; color: var(--text-2); }
+.panel-head a:not(.btn):hover { color: var(--accent); }
+.panel-head .btn { font-size: 13px; }
 .panel-center {
   display: flex; flex-direction: column; align-items: center; text-align: center; padding: 54px 24px;
 }
@@ -806,7 +809,9 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   border-left-color: var(--brand); background: rgba(37, 99, 235, .11); color: #1d4ed8;
 }
 .flash-info .flash-icon { background: rgba(37, 99, 235, .85); color: #041326; }
-.alert a { color: inherit; text-decoration: underline; }
+.alert a:not(.btn) { color: inherit; text-decoration: underline; }
+/* 告警条里的按钮要保留自己的配色，不能被 inherit 染色、也不能加下划线 */
+.alert a.btn { text-decoration: none; }
 .empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
   padding: 44px 20px; border: 1px dashed var(--line-strong); border-radius: var(--radius-lg);

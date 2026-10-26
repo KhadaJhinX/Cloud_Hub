@@ -553,6 +553,13 @@ def main() -> int:
         # 侧边导航高亮必须跟着走，否则点「充值」框框还停在「余额」上
         check("充值页侧边高亮在「充值」", 'side-link is-active" href="/user/recharge"' in b,
               "没高亮到 recharge")
+        # 面板头里的按钮不能被 .panel-head a 染成灰字（白字按钮才是对的）
+        _css = open(os.path.join(BASE, "web", "static", "shop.css"), encoding="utf-8").read()
+        check("CSS 面板头只染纯文字链接", ".panel-head a:not(.btn)" in _css)
+        check("CSS 告警条只染纯文字链接", ".alert a:not(.btn)" in _css)
+        _vs = open(os.path.join(BASE, "app", "views_shop.py"), encoding="utf-8").read()
+        check("余额页按钮带 btn-primary",
+              'class="btn btn-sm btn-primary" href="/user/recharge"' in _vs)
         check("充值页侧边有「充值」项", 'href="/user/recharge">充值</a>' in b)
         # 顶栏下拉只留核心几项，其余功能走左侧边栏（两边不重复）
         _top = b[b.find('<div class="nav-menu">'):b.find('</div>', b.find('<div class="nav-menu">'))]
