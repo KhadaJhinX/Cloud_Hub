@@ -93,6 +93,7 @@ hr { border: 0; height: 1px; background: var(--line); margin: 22px 0; }
   margin: 4px 0 24px; padding-bottom: 16px; border-bottom: 1px solid var(--line);
 }
 .page-head h1 { margin: 0; }
+.head-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .page-head p { margin: 6px 0 0; }
 .section { margin: 0 0 46px; }
 .section:last-child { margin-bottom: 0; }

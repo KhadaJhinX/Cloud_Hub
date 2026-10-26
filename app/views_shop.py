@@ -933,6 +933,7 @@ def logout(ctx):
 def _user_nav(active: str) -> str:
     items = [("/user", "概览", "home"), ("/user/services", "我的云主机", "services"),
              ("/user/orders", "订单", "orders"), ("/user/balance", "余额", "balance"),
+             ("/user/recharge", "充值", "recharge"),
              ("/user/verify", "实名认证", "verify"),
              ("/user/tickets", "工单", "tickets"), ("/user/invite", "邀请", "invite")]
     links = "".join('<a class="side-link%s" href="%s">%s</a>' % (" is-active" if k == active else "", h, l)
@@ -960,8 +961,12 @@ def user_home(ctx):
 <div class="dash">
   {_user_nav('home')}
   <div class="dash-main">
-    <div class="page-head"><h1>你好，{core.esc(user.get('name') or user.get('email'))}</h1>
+    <div class="page-head">
+      <div><h1>你好，{core.esc(user.get('name') or user.get('email'))}</h1>
       <p class="muted">账号 {core.esc(user.get('email') or user.get('phone') or '')}</p></div>
+      <div class="head-actions"><a class="btn btn-sm btn-primary" href="/user/recharge">充值余额</a>
+      <a class="btn btn-sm btn-ghost" href="/user/services">管理云主机</a></div>
+    </div>
     <div class="stat-grid">
       {stat_card('账户余额', '¥' + money(user.get('balance_cents')), '可用于直接付款', 'accent')}
       {stat_card('云主机', str(len(services)), '运行中 %d 台' % len([s for s in services if s['status'] == 'active']))}
