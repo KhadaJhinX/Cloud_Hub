@@ -1173,7 +1173,7 @@ def user_recharge(ctx):
     else:
         pay_hint = '<p class="muted small">在线支付暂未配置，请联系客服充值。</p>'
         pay_form = ""
-    body = f"""<div class="dash">{_user_nav('balance')}<div class="dash-main">
+    body = f"""<div class="dash">{_user_nav('recharge')}<div class="dash-main">
 <div class="page-head"><h1>余额充值</h1><p class="muted">充值后可直接用余额下单，无需每次扫码。</p></div>
 <div class="stat-grid">{stat_card('当前余额', '¥' + money(user.get('balance_cents')), '可直接用于下单', 'accent')}</div>
 <section class="panel">

@@ -193,10 +193,7 @@ def nav(ctx: dict, active: str = "") -> str:
         </a>
         <div class="nav-menu">
           <a href="/user">用户中心</a>
-          <a href="/user/services">我的云主机</a>
-          <a href="/user/orders">我的订单</a>
-          <a href="/user/balance">账户余额 ¥{money(user.get('balance_cents'))}</a>
-          <a href="/user/tickets">工单支持</a>
+          <a href="/user/balance">余额 ¥{money(user.get('balance_cents'))}</a>
           {'<a href="/admin">管理后台</a>' if user.get('role') == 'admin' else ''}
           <a class="nav-logout" href="/logout">退出登录</a>
         </div>

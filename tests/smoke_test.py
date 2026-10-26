@@ -550,6 +550,17 @@ def main() -> int:
         check("充值页可打开", s == 200 and "选择充值金额" in b, "status=%s" % s)
         check("充值页有预设金额", b.count('name="amount"') >= 5, "count=%d" % b.count('name="amount"'))
         check("充值页有自定义金额", 'name="amount_custom"' in b, "len=%d" % len(b))
+        # 侧边导航高亮必须跟着走，否则点「充值」框框还停在「余额」上
+        check("充值页侧边高亮在「充值」", 'side-link is-active" href="/user/recharge"' in b,
+              "没高亮到 recharge")
+        check("充值页侧边有「充值」项", 'href="/user/recharge">充值</a>' in b)
+        # 顶栏下拉只留核心几项，其余功能走左侧边栏（两边不重复）
+        _top = b[b.find('<div class="nav-menu">'):b.find('</div>', b.find('<div class="nav-menu">'))]
+        check("顶栏下拉有用户中心", 'href="/user">用户中心' in _top, _top[:120])
+        check("顶栏下拉有退出登录", 'nav-logout' in _top, _top[:120])
+        check("顶栏下拉不重复「我的云主机」", '我的云主机' not in _top, _top[:120])
+        check("顶栏下拉不重复「我的订单」", '我的订单' not in _top, _top[:120])
+        check("顶栏下拉不重复「工单支持」", '工单支持' not in _top, _top[:120])
 
         # 金额校验：0 / 负数 / 超上限都要被挡
         for bad in ("0", "-5", "99999"):
