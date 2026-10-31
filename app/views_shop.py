@@ -458,6 +458,13 @@ def order_detail(ctx):
     if not order or (order["user_id"] != ctx["user"]["id"] and ctx["user"].get("role") != "admin"):
         return error_page(ctx, "订单不存在", "请确认订单号是否正确", 404)
     plan = order.get("plan") or {}
+    wait_html = ""
+    if order["status"] == "paid":
+        wait_html = ('<div class="alert alert-info">已收到付款，正在为你开通。'
+                     '开通完成后会发邮件给你（含 IP、账号、初始密码），也可以随时刷新本页看进度；'
+                     '超过 2 小时还没开通请提交工单催一下。</div>')
+    elif order["status"] == "provisioning":
+        wait_html = '<div class="alert alert-info">正在开通中，通常几分钟内完成。</div>'
     body = f"""
 {breadcrumb([('首页', '/'), ('我的订单', '/user/orders'), (order['order_no'], '')])}
 <section class="panel">
@@ -474,9 +481,10 @@ def order_detail(ctx):
     <div><span>支付方式</span><b>{core.esc(order.get('pay_method') or '-')}</b></div>
   </div>
   {f'<div class="alert alert-warn">开通失败：{core.esc(order["error_msg"])}</div>' if order.get('error_msg') else ''}
+  {wait_html}
   <div class="btn-row">
     {('<a class="btn btn-primary" href="/pay/' + order['order_no'] + '">去支付</a>') if order['status'] == 'pending' else ''}
-    {('<a class="btn btn-ghost" href="/user/services">查看我的云主机</a>') if order['status'] in ('active', 'paid') else ''}
+    {('<a class="btn btn-ghost" href="/user/services">查看我的云主机</a>') if order['status'] == 'active' else ''}
   </div>
 </section>
 <section class="panel">
@@ -573,7 +581,7 @@ def pay_submit(ctx):
             return redirect_with(store, "/pay/" + order["order_no"], "danger", "余额不足")
         store.user_balance_add(order["user_id"], -order["total_cents"], "订单支付 %s" % order["order_no"], order["order_no"])
         store.order_mark_paid(order["order_no"], "BALANCE-" + order["order_no"], "balance", "balance")
-        _after_paid(store, ctx, order["order_no"])
+        _after_paid(store, ctx, order["order_no"], just_paid=True)
         return redirect_with(store, "/order/" + order["order_no"], "ok", "支付成功，正在为你开通")
 
     epay = ctx["epay"]
@@ -612,14 +620,32 @@ def pay_check(ctx):
     if not paid:
         return redirect_with(store, "/pay/" + order["order_no"], "warn",
                              "网关还没有收到这笔付款，请过一会儿再点一次；仍未到账请提交工单，我们会人工核对")
-    store.order_mark_paid(order["order_no"], str(data.get("trade_no") or ""),
-                          str(data.get("type") or ""), core.dump_json(data))
-    _after_paid(store, ctx, order["order_no"])
+    paid_order = store.order_mark_paid(order["order_no"], str(data.get("trade_no") or ""),
+                                       str(data.get("type") or ""), core.dump_json(data))
+    _after_paid(store, ctx, order["order_no"],
+                just_paid=bool((paid_order or {}).get("_just_paid")))
     core.log("主动查单确认到账：%s" % order["order_no"])
     return redirect_with(store, "/order/" + order["order_no"], "ok", "支付已确认，正在为你开通")
 
 
-def _after_paid(store, ctx, order_no: str) -> None:
+def _notify_paid(store, order: dict) -> None:
+    """付款成功后发两封邮件：用户「已收到付款」，管理员「有新单待开通」。
+
+    发信失败只打日志，绝不影响订单状态与开通流程。
+    """
+    plan = store.plan_by_id(order.get("plan_id")) or {}
+    user = store.user_by_id(order.get("user_id")) or {}
+    for label, func in (("用户", mailer.notify_order_paid),
+                        ("管理员", mailer.notify_admin_new_order)):
+        try:
+            ok, msg = func(store, order, user, plan)
+            if not ok:
+                core.log("%s付款通知未发出 %s：%s" % (label, order["order_no"], msg), "WARN")
+        except Exception as exc:  # noqa: BLE001
+            core.log("%s付款通知异常 %s：%s" % (label, order["order_no"], exc), "WARN")
+
+
+def _after_paid(store, ctx, order_no: str, just_paid: bool = False) -> None:
     """支付成功后的分流：充值单加余额，购买单入队开通。"""
     order = store.order_by_no(order_no)
     if not order:
@@ -648,6 +674,9 @@ def _after_paid(store, ctx, order_no: str) -> None:
         else:
             core.log("续费成功：%s +%d 个月（%s）" % (order_no, months, msg))
         return
+    # 付款通知：只在这一单刚变成已支付时发一次（易支付会同时打 notify 和 return）
+    if just_paid:
+        _notify_paid(store, order)
     if store.get_bool("auto_provision", True):
         try:
             ctx["provisioner"].enqueue(order_no)
@@ -675,8 +704,9 @@ def epay_notify(ctx):
         return 200, {"Content-Type": "text/plain; charset=utf-8"}, "fail"
     if str(params.get("trade_status") or "").upper() not in ("TRADE_SUCCESS", "TRADE_FINISHED", ""):
         return 200, {"Content-Type": "text/plain; charset=utf-8"}, "success"
-    store.order_mark_paid(order_no, trade_no, params.get("type") or "", core.dump_json(params))
-    _after_paid(store, ctx, order_no)
+    paid_order = store.order_mark_paid(order_no, trade_no, params.get("type") or "",
+                                       core.dump_json(params))
+    _after_paid(store, ctx, order_no, just_paid=bool((paid_order or {}).get("_just_paid")))
     core.log("易支付回调成功：%s trade_no=%s" % (order_no, trade_no))
     return 200, {"Content-Type": "text/plain; charset=utf-8"}, "success"
 
@@ -689,8 +719,9 @@ def epay_return(ctx):
     ok, _ = epay.verify(params)
     order = store.order_by_no(order_no)
     if ok and order and order["status"] == "pending" and str(params.get("trade_status") or "").upper() == "TRADE_SUCCESS":
-        store.order_mark_paid(order_no, params.get("trade_no") or "", params.get("type") or "", core.dump_json(params))
-        _after_paid(store, ctx, order_no)
+        paid_order = store.order_mark_paid(order_no, params.get("trade_no") or "",
+                                           params.get("type") or "", core.dump_json(params))
+        _after_paid(store, ctx, order_no, just_paid=bool((paid_order or {}).get("_just_paid")))
     if not order:
         return redirect_with(store, "/user/orders", "warn", "未找到对应订单")
     level = "ok" if order.get("status") in ("paid", "provisioning", "active") else "info"
@@ -1035,6 +1066,13 @@ def user_password_save(ctx):
 def user_services(ctx):
     store = ctx["store"]
     services = store.services_of_user(ctx["user"]["id"])
+    waiting = core.safe_int(store.scalar(
+        "SELECT COUNT(*) FROM orders WHERE user_id=? AND type='purchase'"
+        " AND status IN ('paid','provisioning')", (ctx["user"]["id"],)))
+    wait_note = ""
+    if waiting:
+        wait_note = ('<div class="alert alert-info">你有 %d 台云主机正在开通中。'
+                     '开通完成后会发邮件通知你（含 IP 和初始密码），稍等刷新本页即可看到。</div>' % waiting)
     rows = []
     for s in services:
         rows.append(
@@ -1054,10 +1092,21 @@ def user_services(ctx):
 <div class="dash">{_user_nav('services')}
   <div class="dash-main">
     <div class="page-head"><h1>我的云主机</h1><a class="btn btn-primary btn-sm" href="/products">+ 新购</a></div>
+    {wait_note}
     {table(['实例', 'IP', '配置', '系统', '状态', '到期', ''], rows, '暂无云主机，去选购一台吧')}
   </div>
 </div>"""
     return _ok(ctx, "我的云主机", body, wide=True)
+
+
+def _copy_btn(value) -> str:
+    """一键复制小按钮。value 为空时不渲染，免得出现点了没反应的按钮。"""
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    return ('<button type="button" class="btn btn-sm btn-ghost copy-btn" data-copy="%s"'
+            " onclick=\"navigator.clipboard.writeText(this.dataset.copy);"
+            "this.textContent='已复制'\">复制</button>" % core.esc(text))
 
 
 def user_service_detail(ctx):
@@ -1072,9 +1121,9 @@ def user_service_detail(ctx):
   <div class="panel-head"><h1>{core.esc(service['name'])}</h1>{status_pill(service['status'])}</div>
   <div class="kv-grid">
     <div><span>实例编号</span><b>{core.esc(service['service_no'])}</b></div>
-    <div><span>公网 IP</span><b>{core.esc(service['ip'] or '分配中…')}</b></div>
-    <div><span>登录用户</span><b>{core.esc(service['login_user'])}</b></div>
-    <div><span>初始密码</span><b class="mono">{core.esc(service['login_pass'] or '—')}</b></div>
+    <div><span>公网 IP</span><b class="mono">{core.esc(service['ip'] or '分配中…')}</b>{_copy_btn(service['ip'])}</div>
+    <div><span>登录用户</span><b>{core.esc(service['login_user'])}</b>{_copy_btn(service['login_user'])}</div>
+    <div><span>初始密码</span><b class="mono">{core.esc(service['login_pass'] or '—')}</b>{_copy_btn(service['login_pass'])}</div>
     <div><span>配置</span><b>{service['cpu']} 核 / {service['memory_mb'] // 1024} GB / {service['disk_gb']} GB</b></div>
     <div><span>带宽</span><b>{service['bandwidth_mbps']} Mbps</b></div>
     <div><span>已用流量</span><b>{service['used_traffic_gb']} / {service['traffic_gb']} GB</b></div>

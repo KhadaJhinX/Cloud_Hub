@@ -153,8 +153,11 @@ class Provisioner:
         if not ok:
             return False, msg
         base = core.parse_time(service.get("expire_at")) or core.now()
-        new_expire = core.add_months(max(base, core.now()), months).strftime("%Y-%m-%d %H:%M:%S")
-        self.store.service_update(service_id, expire_at=new_expire, remind_at=None,
+        # 计费日：老数据没有 expire_day 就取当前到期日的日号
+        anchor = core.safe_int(service.get("expire_day")) or base.day
+        moved = core.add_months(max(base, core.now()), months)
+        new_expire = core.with_day(moved, anchor).strftime("%Y-%m-%d %H:%M:%S")
+        self.store.service_update(service_id, expire_at=new_expire, remind_at=None, expire_day=anchor,
                                   status="active" if service.get("status") == "suspended" else service.get("status"))
         self.store.audit(operator_id or service["user_id"], "renew", service["service_no"],
                          "+%d 月 -> %s" % (months, new_expire))
@@ -173,7 +176,10 @@ class Provisioner:
         base = core.parse_time(service.get("expire_at"))
         if not base:
             return False, "实例没有到期时间"
-        new_expire = core.add_months(base, -months)
+        # 减月份同样按计费日算，否则从被月末夹过的日期往回退会少几天
+        # （11/30 续 3 月 → 2/28，直接从 2/28 减 3 月会得到 11/28，白丢 2 天）
+        anchor = core.safe_int(service.get("expire_day")) or base.day
+        new_expire = core.with_day(core.add_months(base, -months), anchor)
         floor = core.now()
         if new_expire < floor:
             new_expire = floor

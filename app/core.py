@@ -92,6 +92,18 @@ def add_months(dt: datetime, months: int) -> datetime:
             day -= 1
 
 
+def with_day(dt: datetime, day: int) -> datetime:
+    """把日期挪到某一天，目标月没这一天就对齐到月末（31 号 → 2/28）。
+
+    配合 services.expire_day 使用：加减月份后用它把被月末对齐吃掉的
+    日号补回来，保证「续费 N 月再退 N 月」能精确回到原日期。
+    """
+    day = max(1, int(day or dt.day))
+    last = (datetime(dt.year + (1 if dt.month == 12 else 0),
+                     dt.month % 12 + 1, 1) - timedelta(days=1)).day
+    return dt.replace(day=min(day, last))
+
+
 def days_left(expire_at) -> int:
     dt = parse_time(expire_at)
     if not dt:

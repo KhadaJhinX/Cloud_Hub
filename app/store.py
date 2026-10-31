@@ -404,7 +404,8 @@ class Store:
 
         # services 表后加的两列（到期提醒 / 流量重置的「上次做的时间」）
         have = {row["name"] for row in self.q("PRAGMA table_info(services)")}
-        for name, ddl in (("remind_at", "TEXT"), ("traffic_reset_at", "TEXT")):
+        for name, ddl in (("remind_at", "TEXT"), ("traffic_reset_at", "TEXT"),
+                          ("expire_day", "INTEGER NOT NULL DEFAULT 0")):
             if name in have:
                 continue
             try:
@@ -984,10 +985,16 @@ class Store:
         return order
 
     def order_mark_paid(self, order_no: str, trade_no: str = "", method: str = "", raw: str = "") -> dict | None:
+        """标记已支付。返回的 dict 上带 `_just_paid`：True 表示这一单刚刚从待支付变成已支付。
+
+        调用方靠它做「只发一次」的副作用（付款通知邮件），因为易支付会同时打
+        notify 和 return 两个回调，不加标记会重复发信。
+        """
         order = self.order_by_no(order_no)
         if not order:
             return None
         if order["status"] not in ("pending", "failed"):
+            order["_just_paid"] = False
             return order
         now = core.now_str()
         with self._write_lock:
@@ -1001,7 +1008,10 @@ class Store:
                 " VALUES(?,?,?,?,?,?,?)",
                 (order_no, trade_no, method or "", order["total_cents"], "paid", (raw or "")[:4000], now),
             )
-        return self.order_by_no(order_no)
+        fresh = self.order_by_no(order_no)
+        if fresh:
+            fresh["_just_paid"] = True
+        return fresh
 
     def order_set_status(self, order_no: str, status: str, error: str = "") -> None:
         self.x("UPDATE orders SET status=?, error_msg=?, updated_at=? WHERE order_no=?",
@@ -1071,17 +1081,19 @@ class Store:
         now = core.now()
         service_no = "kj" + core.gen_short(10)
         expire = core.add_months(now, months).strftime("%Y-%m-%d %H:%M:%S")
+        # expire_day 记「计费日」：月末下单时（如 31 号）目标月可能没有这一天，
+        # 记住原始日号，续费/退款时才能精确加减。
         sid = self.x(
             "INSERT INTO services(service_no, user_id, plan_id, order_id, name, status, ip, os_name, login_user,"
             " login_pass, cpu, memory_mb, disk_gb, bandwidth_mbps, traffic_gb, node_id, upstream_id,"
-            " created_at, expire_at)"
-            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            " created_at, expire_at, expire_day)"
+            " VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (service_no, user_id, plan["id"], order["id"],
              "%s-%s" % (plan["name"], core.gen_short(4)), status, ip,
              order.get("os_name") or "", login_user, login_pass,
              plan["cpu"], plan["memory_mb"], plan["disk_gb"], plan["bandwidth_mbps"], plan["traffic_gb"],
              node_id or plan.get("node_id") or 0, upstream_id,
-             now.strftime("%Y-%m-%d %H:%M:%S"), expire),
+             now.strftime("%Y-%m-%d %H:%M:%S"), expire, now.day),
         )
         return self.service_by_id(sid)
 

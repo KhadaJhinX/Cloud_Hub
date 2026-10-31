@@ -1085,3 +1085,8 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 @media (max-width: 640px) {
   .row-btns .btn { padding: 4px 8px; font-size: .85em; }
 }
+/* 可点击的统计卡（后台「待开通」直达列表） */
+.stat-link { text-decoration: none; color: inherit; }
+.stat-link:hover { text-decoration: none; }
+/* 服务详情里 IP / 账号 / 密码 的一键复制 */
+.copy-btn { margin-left: 8px; padding: 2px 8px; font-size: 12px; vertical-align: middle; }

@@ -13,7 +13,7 @@ import os
 import sqlite3
 import urllib.parse
 
-from . import core, views_shop
+from . import core, mailer, views_shop
 from .drivers import driver_choices, get_driver
 from .views_common import (csrf_field, empty_state, field, money, pill, realname_pill, redirect,
                            redirect_with, render, stat_card, status_pill, table)
@@ -224,7 +224,8 @@ def dashboard(ctx):
                   "运行中 %d · 开通中 %d" % (svc_stats.get("active", 0), svc_stats.get("provisioning", 0))),
         stat_card("注册用户", str(stats.get("users", 0)),
                   "在售产品 %d" % stats.get("products", 0)),
-        stat_card("待开通", str(paid_waiting + provisioning), "已付款未交付", "warn"),
+        stat_card("待开通", str(paid_waiting + provisioning), "已付款未交付 · 点击处理", "warn",
+                  href="/admin/orders?status=paid"),
         stat_card("待处理工单", str(stats.get("tickets_open", 0)), "需要客服跟进", "warn"),
         stat_card("待审核实名", str(store.verify_pending_count()), "等待人工核验", "warn"),
         stat_card("7 天内到期", str(svc_stats.get("expiring", 0)), "请提醒用户续费", "warn"),
@@ -313,6 +314,11 @@ def orders_page(ctx):
     orders = store.orders(keyword=keyword, status=status, limit=PER_PAGE, offset=(page - 1) * PER_PAGE)
     rows = []
     for order in orders:
+        status_html = status_pill(order.get("status"))
+        if order.get("status") == "paid":
+            # 人工开通的待办：列表上直接给个入口，不用点进去再找表单
+            status_html += ("<div class='muted small'><a href='/admin/orders/%s#manual'>"
+                            "立即开通 →</a></div>" % core.esc(order["order_no"]))
         rows.append(
             "<td><a href='/admin/orders/%s'><b>%s</b></a><div class='muted small'>%s</div></td>"
             "<td>%s<div class='muted small'>%s</div></td>"
@@ -321,7 +327,7 @@ def orders_page(ctx):
                core.esc(order.get("pay_trade_no") or "-"),
                core.esc(_order_title(order)), core.esc(order.get("email") or "-"),
                "%d 个月" % core.safe_int(order.get("months"), 1),
-               money(order.get("total_cents")), status_pill(order.get("status")),
+               money(order.get("total_cents")), status_html,
                core.fmt_time(order.get("created_at"))))
 
     status_options = "".join(
@@ -413,7 +419,7 @@ def order_detail(ctx):
 </section>
 {svc_block}
 <section class="panel">
-  <h3>手动开通 / 补录实例</h3>
+  <h3 id="manual">手动开通 / 补录实例</h3>
   <p class="muted small">人工开通机型：付款后在此填入上游分配的 IP 与初始密码，系统会创建实例并把订单置为已开通。</p>
   <form method="post" action="/admin/orders/{core.esc(order_no)}/manual" class="form-grid">
     {csrf_field(ctx)}
@@ -502,7 +508,18 @@ def order_manual_open(ctx):
     store.order_set_status(order_no, "active", "")
     store.audit(ctx["user"]["id"], "order_manual_open", order_no,
                 "service=%s ip=%s" % (service["service_no"], ip), ctx["ip"])
-    return redirect_with(store, "/admin/services/%d" % service["id"], "ok", "实例已创建，订单置为已开通")
+    # 交付通知：把 IP / 账号 / 初始密码发给用户。发不出去也不能挡住开通本身。
+    buyer = order.get("user") or {}
+    sent, mail_msg = mailer.notify_service_ready(store, service, buyer)
+    store.audit(ctx["user"]["id"], "service_ready_mail", service["service_no"],
+                ("已发到 %s" % (buyer.get("email") or "-")) if sent else ("未发出：%s" % mail_msg),
+                ctx["ip"])
+    target = "/admin/services/%d" % service["id"]
+    if sent:
+        return redirect_with(store, target, "ok",
+                             "实例已创建，订单置为已开通；开通通知已发到 %s" % (buyer.get("email") or ""))
+    return redirect_with(store, target, "warn",
+                         "实例已创建，订单置为已开通；但开通通知没发出去（%s），请自己通知用户" % mail_msg)
 
 
 def order_refund(ctx):

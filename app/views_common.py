@@ -265,11 +265,14 @@ def footer(ctx: dict) -> str:
 
 # ---------------------------------------------------------------- 小组件
 
-def stat_card(label: str, value: str, hint: str = "", tone: str = "") -> str:
-    return (f'<div class="stat {("stat-" + tone) if tone else ""}">'
-            f'<span class="stat-label">{core.esc(label)}</span>'
-            f'<strong class="stat-value">{value}</strong>'
-            f'<span class="stat-hint">{core.esc(hint)}</span></div>')
+def stat_card(label: str, value: str, hint: str = "", tone: str = "", href: str = "") -> str:
+    cls = "stat" + ((" stat-" + tone) if tone else "")
+    inner = (f'<span class="stat-label">{core.esc(label)}</span>'
+             f'<strong class="stat-value">{value}</strong>'
+             f'<span class="stat-hint">{core.esc(hint)}</span>')
+    if href:
+        return f'<a class="{cls} stat-link" href="{core.esc(href)}">{inner}</a>'
+    return f'<div class="{cls}">{inner}</div>'
 
 
 def empty_state(title: str, hint: str = "", action: str = "") -> str:
