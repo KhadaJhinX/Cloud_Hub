@@ -165,6 +165,37 @@ def home(ctx):
 
 # ---------------------------------------------------------------- 产品
 
+def _plan_cards(plans, empty_text: str = "该产品暂未配置套餐") -> str:
+    """手机端的套餐卡：表格在 390px 宽下 9 列挤不下，价格和购买按钮会滚出屏幕。"""
+    if not plans:
+        return '<div class="plan-cards"><p class="muted small">%s</p></div>' % core.esc(empty_text)
+    cards = []
+    for plan in plans:
+        stock = ('<span class="stock-ok">有货</span>' if plan["stock"] > 0
+                 else '<span class="stock-no">售罄</span>')
+        specs = [
+            "%s 核" % plan["cpu"],
+            "%d GB 内存" % (plan["memory_mb"] // 1024),
+            "%s GB SSD" % plan["disk_gb"],
+            "%s Mbps" % plan["bandwidth_mbps"],
+            "%s GB/月流量" % plan["traffic_gb"],
+        ]
+        if plan.get("region"):
+            specs.append(core.esc(plan["region"]))
+        spec_html = "".join("<li>%s</li>" % core.esc(x) for x in specs)
+        cards.append(f'''<div class="plan-card">
+  <div class="plan-card-top">
+    <b>{core.esc(plan["name"])}</b>
+    <span class="plan-card-price">¥{money(plan["price_month_cents"])}<span>/月</span></span>
+  </div>
+  <ul class="plan-card-specs">{spec_html}</ul>
+  <div class="plan-card-foot">{stock}
+    <a class="btn btn-primary btn-sm" href="/order/new?plan={plan["id"]}">立即选购</a>
+  </div>
+</div>''')
+    return '<div class="plan-cards">%s</div>' % "".join(cards)
+
+
 def products_page(ctx):
     store = ctx["store"]
     products = store.products()
@@ -190,9 +221,10 @@ def products_page(ctx):
         <p class="muted">{core.esc(product.get('description') or product.get('tagline') or '')}</p></div>
         <a class="link-more" href="/p/{core.esc(product['code'])}">详情 →</a>
       </div>
-      {table(['套餐', 'CPU', '内存', '硬盘', '带宽', '流量', '价格', '库存', ''], rows, '该产品暂未配置套餐')}
+      {_plan_cards(plans)}
+      <div class="desk-only">{table(['套餐', 'CPU', '内存', '硬盘', '带宽', '流量', '价格', '库存', ''], rows, '该产品暂未配置套餐')}</div>
     </section>""")
-    body = f"""<div class="page-head"><h1>云服务器选型</h1><p class="muted">按月/季/年付费，随时升级；下单后自动开通。</p></div>
+    body = f"""<div class="page-head"><h1>云服务器选型</h1><p class="muted">按月/季/年付费，随时升级；付款后进入开通队列，通常几分钟内由人工完成。</p></div>
 {''.join(blocks) or empty_state('暂无在售产品', '管理员还没上架产品，请稍后再来。')}"""
     return _ok(ctx, "云服务器", body, active="products")
 
@@ -228,13 +260,14 @@ def product_detail(ctx):
     </div>
   </div>
   <p class="product-desc">{core.esc(product.get('description') or '')}</p>
-  {table(['套餐', '配置', '系统盘', '带宽/流量', '地域', '价格', ''], rows, '暂无套餐')}
+  {_plan_cards(plans, "暂无套餐")}
+  <div class="desk-only">{table(['套餐', '配置', '系统盘', '带宽/流量', '地域', '价格', ''], rows, '暂无套餐')}</div>
 </section>
 <section class="section">
   <h2>常见问题</h2>
   <div class="faq">
-    <details><summary>多久能开通？</summary><p>支付成功后系统自动调用上游创建实例，一般 30 秒到 2 分钟；若为人工开通机型，工单会在 30 分钟内处理。</p></details>
-    <details><summary>可以更换系统吗？</summary><p>可以，在「我的云主机」里点重装，选择目标系统即可（会清空数据，请先备份）。</p></details>
+    <details><summary>多久能开通？</summary><p>付款后订单进入开通队列，由人工为你创建实例并下发 IP 与初始密码，通常几分钟内完成，忙时不超过 2 小时。开通后会发邮件通知，「我的云主机」里也能看到服务器信息。</p></details>
+    <details><summary>可以更换系统吗？</summary><p>可以。在「我的云主机」里点重装并选择目标系统，提交后由人工执行（会清空数据，请先备份）。</p></details>
     <details><summary>支持退款吗？</summary><p>开通后 24 小时内且未违反使用条款可申请原路退款，详见服务条款。</p></details>
   </div>
 </section>"""

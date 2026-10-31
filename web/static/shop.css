@@ -1093,3 +1093,75 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 .stat-link:hover { text-decoration: none; }
 /* 服务详情里 IP / 账号 / 密码 的一键复制 */
 .copy-btn { margin-left: 8px; padding: 2px 8px; font-size: 12px; vertical-align: middle; }
+
+/* ---- 手机端套餐卡：9 列的套餐表在 390px 下挤不下，价格和购买按钮会滚出屏幕 ---- */
+.mob-only { display: none; }
+
+.plan-cards {
+  display: grid;
+  gap: 10px;
+  margin: 10px 0 2px;
+}
+
+.plan-card {
+  border: 1px solid var(--line);
+  background: var(--panel-2);
+  border-radius: 14px;
+  padding: 13px 14px;
+}
+
+.plan-card-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.plan-card-top b {
+  font-size: 15.5px;
+  color: var(--text);
+}
+
+.plan-card-price {
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--brand);
+  white-space: nowrap;
+}
+
+.plan-card-price span {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-3);
+  margin-left: 2px;
+}
+
+.plan-card-specs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 9px 0 11px;
+  padding: 0;
+  list-style: none;
+}
+
+.plan-card-specs li {
+  font-size: 12px;
+  color: var(--text-2);
+  background: var(--panel-3);
+  border-radius: 7px;
+  padding: 3px 8px;
+}
+
+.plan-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+@media (max-width: 720px) {
+  .desk-only { display: none !important; }
+  .mob-only { display: block; }
+  .plan-cards { display: grid; }
+}
