@@ -1781,7 +1781,7 @@ def settings_page(ctx):
         field('流量重置周期（天）', 'traffic_reset_days', settings.get('traffic_reset_days') or '30',
               type='number', hint='每这么多天把已用流量清零；填 0 关闭'),
         field('邀请奖励（元）', 'invite_bonus_cents', money(settings.get('invite_bonus_cents')), step='0.01'),
-        field('支付后自动开通', 'auto_provision', settings.get('auto_provision') or '1', options=FLAG_OPTIONS),
+        field('自动开通（配置上游节点后生效）', 'auto_provision', settings.get('auto_provision') or '1', options=FLAG_OPTIONS),
         field('默认开通节点', 'default_node_id', settings.get('default_node_id') or '0',
               options=_node_options(store, True)),
         field('工单开关', 'ticket_enabled', settings.get('ticket_enabled') or '1', options=FLAG_OPTIONS),

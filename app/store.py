@@ -285,7 +285,7 @@ CREATE INDEX IF NOT EXISTS idx_reset_user ON password_resets(user_id);
 
 DEFAULT_SETTINGS = {
     "site_name": "KJ云主机",
-    "site_subtitle": "高性价比云服务器 · 即时开通",
+    "site_subtitle": "高性价比云服务器 · 付款后快速开通",
     "site_keywords": "云服务器,VPS,香港云服务器,美国云服务器,KJ云",
     "site_notice": "新用户注册即送 10 元代金券，工单 7×24 小时响应。",
     "site_footer": "KJ云主机 · 稳定 · 快速 · 值得信赖",

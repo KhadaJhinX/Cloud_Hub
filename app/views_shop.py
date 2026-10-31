@@ -113,7 +113,7 @@ def home(ctx):
 <section class="hero">
   <div class="hero-glow"></div>
   <div class="hero-inner">
-    <span class="hero-badge">即时开通 · 7×24 运维 · 支付宝扫码</span>
+    <span class="hero-badge">分钟级开通 · 7×24 运维 · 支付宝扫码</span>
     <h1>高性价比<span class="grad">云服务器</span><br>开箱即用，3 分钟上线</h1>
     <p class="hero-sub">{core.esc(ctx['settings'].get('site_notice') or '注册即享新人优惠，SSD 云盘 + 独享带宽')}</p>
     <div class="hero-actions">
@@ -146,7 +146,7 @@ def home(ctx):
   <div class="feature-list">
     <h2>为什么选择我们</h2>
     <div class="features">
-      <div class="feature"><span class="feature-ico">⚡</span><h3>秒级交付</h3><p>支付完成后自动调用上游 API 创建实例，通常 1 分钟内可用。</p></div>
+      <div class="feature"><span class="feature-ico">⚡</span><h3>极速交付</h3><p>付款后订单立即进入开通队列，由人工创建实例并下发登录信息，通常几分钟内完成。</p></div>
       <div class="feature"><span class="feature-ico">🛡</span><h3>稳定线路</h3><p>CN2 GIA / BGP 优化线路，含基础 DDoS 防护。</p></div>
       <div class="feature"><span class="feature-ico">🌀</span><h3>自主面板</h3><p>开关机、重装系统、续费、查看流量，全部自助完成。</p></div>
       <div class="feature"><span class="feature-ico">💬</span><h3>工单响应</h3><p>技术工单平均 10 分钟内响应，节假日不间断。</p></div>
@@ -324,9 +324,9 @@ def checkout(ctx):
     <div class="sum-row"><span>配置</span><b>{plan['cpu']}核 {plan['memory_mb'] // 1024}G {plan['disk_gb']}G</b></div>
     <div class="sum-row"><span>周期</span><b id="sum-months">{months} 个月</b></div>
     <div class="sum-row sum-total"><span>应付</span><b>¥<span id="sum-total">{money(amount)}</span></b></div>
-    <p class="muted small">支持余额支付与支付宝扫码，支付后自动开通。</p>
+    <p class="muted small">支持余额支付与支付宝扫码；付款后进入开通队列，通常几分钟内完成。</p>
     <div class="trust-list">
-      <span>✓ 即时开通</span><span>✓ 24 小时可退</span><span>✓ 工单支持</span>
+      <span>✓ 快速开通</span><span>✓ 24 小时可退</span><span>✓ 工单支持</span>
     </div>
   </aside>
 </section>
@@ -785,7 +785,7 @@ def help_page(ctx):
       <li><b>注册账号</b>：邮箱注册，支持邀请码。</li>
       <li><b>选购套餐</b>：在「云服务器」页选择地域与配置。</li>
       <li><b>支付订单</b>：余额或支付宝扫码。</li>
-      <li><b>等待开通</b>：自动开通通常 1 分钟内，人工开通 30 分钟内。</li>
+      <li><b>等待开通</b>：付款后订单进入开通队列，由人工创建实例，通常几分钟内完成，忙时不超过 2 小时。开通后会发邮件通知。</li>
       <li><b>登录使用</b>：在「我的云主机」查看 IP 与初始密码。</li>
     </ol>
   </div>
