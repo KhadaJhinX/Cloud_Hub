@@ -317,7 +317,9 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 .form-grid > .field:only-of-type, .form-grid > .btn { grid-column: 1 / -1; }
 .form-grid > .btn { justify-self: start; }
 .form-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin: 14px 0 0; }
-.form-row .input, .form-row .select { flex: 1 1 220px; width: auto; }
+.form-row > .input, .form-row > .select { flex: 1 1 220px; width: auto; }
+.form-row > .field { flex: 1 1 220px; }
+.form-row > .field > .input, .form-row > .field > .select { flex: 0 0 auto; width: 100%; }
 .checkbox {
   display: flex; align-items: flex-start; gap: 9px; margin: 14px 0; font-size: 13.5px; color: var(--text-2);
   cursor: pointer; line-height: 1.5;
@@ -989,7 +991,8 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .product-hero .product-icon-lg { width: 52px; height: 52px; font-size: 24px; }
   .form-grid { gap: 14px; margin: 14px 0; }
   .form-row { align-items: stretch; }
-  .form-row .btn, .form-row .input, .form-row .select { flex: 1 1 100%; width: 100%; }
+  .form-row > .btn, .form-row > .input, .form-row > .select,
+  .form-row > .field { flex: 1 1 100%; width: 100%; }
   .btn-row { gap: 8px; }
   .btn-row .btn, .btn-row form { flex: 1 1 auto; }
   .btn-row form .btn { width: 100%; }
