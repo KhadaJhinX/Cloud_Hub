@@ -1097,8 +1097,9 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 /* ---- 手机端套餐卡：9 列的套餐表在 390px 下挤不下，价格和购买按钮会滚出屏幕 ---- */
 .mob-only { display: none; }
 
+/* 桌面端不显示卡片，只用表格；手机端反过来 */
 .plan-cards {
-  display: grid;
+  display: none;
   gap: 10px;
   margin: 10px 0 2px;
 }
@@ -1163,5 +1164,5 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 @media (max-width: 720px) {
   .desk-only { display: none !important; }
   .mob-only { display: block; }
-  .plan-cards { display: grid; }
+  .plan-cards { display: grid; }  /* 手机上才展开卡片 */
 }
