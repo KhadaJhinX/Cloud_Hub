@@ -114,7 +114,7 @@ def home(ctx):
   <div class="hero-glow"></div>
   <div class="hero-inner">
     <span class="hero-badge">分钟级开通 · 7×24 运维 · 支付宝扫码</span>
-    <h1>高性价比<span class="grad">云服务器</span><br>开箱即用，3 分钟上线</h1>
+    <h1>高性价比<span class="grad">云服务器</span><br>开箱即用，付款后快速开通</h1>
     <p class="hero-sub">{core.esc(ctx['settings'].get('site_notice') or '注册即享新人优惠，SSD 云盘 + 独享带宽')}</p>
     <div class="hero-actions">
       <a class="btn btn-primary btn-lg" href="/products">浏览全部套餐</a>

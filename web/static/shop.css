@@ -1166,3 +1166,10 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .mob-only { display: block; }
   .plan-cards { display: grid; }  /* 手机上才展开卡片 */
 }
+
+
+/* ---- 移动端：面包屑热区 ---- */
+@media (max-width: 720px) {
+  .breadcrumb { row-gap: 4px; }
+  .breadcrumb a { display: inline-flex; align-items: center; min-height: 28px; padding: 0 5px; margin: 0 -5px; }
+}
