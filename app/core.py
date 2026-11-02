@@ -16,6 +16,7 @@ import random
 import re
 import secrets
 import string
+import sys
 import time
 import urllib.parse
 from datetime import datetime, timedelta, timezone
@@ -385,7 +386,15 @@ def configure_log(path: str | None) -> None:
 
 def log(msg: str, level: str = "INFO") -> None:
     line = "%s [%s] %s" % (now_str(), level, msg)
-    print(line, flush=True)
+    # stdout 可能不是 UTF-8（Windows GBK 控制台），写不进去就降级，绝不让日志把请求打挂
+    try:
+        print(line, flush=True)
+    except UnicodeEncodeError:
+        try:
+            sys.stdout.buffer.write((line + "\n").encode("utf-8", "replace"))
+            sys.stdout.buffer.flush()
+        except Exception:
+            pass
     if _LOG_PATH:
         try:
             with open(_LOG_PATH, "a", encoding="utf-8") as fh:
