@@ -1986,10 +1986,9 @@ def backup_page(ctx):
         rows.append(
             "<td class='mono'>%s</td><td>%.1f KB</td><td>%s</td>"
             % (core.esc(name), size / 1024.0, core.fmt_time(int(mtime))))
-    body = f"""<div class="page-head"><h1>数据备份</h1>
-<p class="muted">数据库文件：{core.esc(store.path)}</p></div>
+    body = f"""<div class="page-head"><h1>数据备份</h1></div>
 <section class="panel">
-  <div class="panel-head"><h3>立即备份</h3><span class="muted small">目录 {core.esc(folder)}</span></div>
+  <div class="panel-head"><h3>立即备份</h3></div>
   <form method="post" action="/admin/backup" class="form-row">
     {csrf_field(ctx)}
     <button class="btn btn-primary" type="submit">立即备份</button>
