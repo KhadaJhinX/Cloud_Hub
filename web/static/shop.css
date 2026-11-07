@@ -856,6 +856,7 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
 /* 说明：模板若改用下面的语义化类名，样式同样生效，不影响现有渲染。 */
 .site-head {
   position: sticky; top: 0; z-index: 60; height: var(--head-h); background: rgba(255, 255, 255, .88);
+  -webkit-backdrop-filter: blur(14px);
   border-bottom: 1px solid var(--line); backdrop-filter: blur(14px);
 }
 .site-logo { display: inline-flex; align-items: center; gap: 10px; font-weight: 700; color: var(--text); }
@@ -942,6 +943,7 @@ select.input option, .select option { background: var(--panel-2); color: var(--t
   .nav-links {
     position: fixed; top: var(--head-h); left: 0; right: 0; flex-direction: column; align-items: stretch;
     gap: 4px; margin: 0; padding: 12px 16px 18px; border-bottom: 1px solid var(--line);
+    -webkit-backdrop-filter: blur(14px);
     background: rgba(255, 255, 255, .99); backdrop-filter: blur(14px); box-shadow: var(--shadow);
     transform: translateY(-8px); opacity: 0; visibility: hidden;
     transition: opacity var(--tr), transform var(--tr), visibility var(--tr);

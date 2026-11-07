@@ -73,6 +73,7 @@ hr, .divider { border: 0; border-top: 1px solid var(--line); margin: 16px 0; }
   height: 56px;
   padding: 0 18px;
   background: rgba(11, 15, 23, .92);
+  -webkit-backdrop-filter: blur(10px);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--line);
 }
