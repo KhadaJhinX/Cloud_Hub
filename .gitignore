@@ -23,3 +23,6 @@ Thumbs.db
 docker-compose.yml.bak*
 # 本地截图（tools/shot.py 的产物，不入库）
 shots/
+
+# 带时间戳的备份（*.bak-20261031-101459）
+*.bak-*
