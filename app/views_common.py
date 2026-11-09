@@ -12,7 +12,7 @@ import os
 
 from . import core
 
-BRAND = "KJ云主机"
+BRAND = "KJ云主机-KhadaJhin"
 
 # ---------------------------------------------------------------- 静态资源版本
 
