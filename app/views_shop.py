@@ -34,7 +34,7 @@ def error_page(ctx, title: str, hint: str = "", status: int = 400):
         # 无 ctx 时（框架层直接输出）只返回 HTML 字符串，避免调用方拿到三元组
         return (f"<!DOCTYPE html><html lang='zh-CN'><head><meta charset='utf-8'>"
                 f"<meta name='viewport' content='width=device-width,initial-scale=1'>"
-                f"<title>{core.esc(title)} · {core.esc('KJ云主机-KhadaJhin')}</title>"
+                f"<title>{core.esc(title)} · {core.esc('KJ云主机')}</title>"
                 f"<style>body{{margin:0;background:#f6f8fc;color:#101828;font-family:-apple-system,"
                 f"'PingFang SC','Microsoft YaHei',sans-serif;display:flex;min-height:100vh;"
                 f"align-items:center;justify-content:center;padding:24px}}"
@@ -160,7 +160,7 @@ def home(ctx):
   </aside>
 </section>
 """
-    return _ok(ctx, "首页", body, active="home")
+    return _ok(ctx, "", body, active="home")
 
 
 # ---------------------------------------------------------------- 产品

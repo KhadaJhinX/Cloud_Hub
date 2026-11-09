@@ -12,7 +12,9 @@ import os
 
 from . import core
 
-BRAND = "KJ云主机-KhadaJhin"
+BRAND = "KJ云主机"
+# 只用于浏览器标签页后缀，站内显示仍用 BRAND
+TAB_SUFFIX = "-KhadaJhin"
 
 # ---------------------------------------------------------------- 静态资源版本
 
@@ -145,6 +147,9 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
     subtitle = settings.get("site_subtitle") or ""
     desc = description or settings.get("site_keywords") or subtitle
     # css 支持逗号分隔的多份样式表，按顺序引入（后者覆盖前者）
+    # 浏览器标签页：首页只显示站名，其余为「页面名 · 站名」，统一加后缀
+    tab = site + TAB_SUFFIX
+    doc_title = (str(title) + " · " + tab) if title else tab
     sheets = [s.strip() for s in str(css).split(",") if s.strip()] or ["shop"]
     links = "\n".join('<link rel="stylesheet" href="/static/%s.css?v=%s">' % (core.esc(s), asset_v(s + ".css")) for s in sheets)
     body_cls = " ".join("theme-%s" % core.esc(s) for s in sheets)
@@ -155,7 +160,7 @@ def render(ctx: dict, title: str, body: str, *, active: str = "", wide: bool = F
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#f6f8fc">
-<title>{core.esc(title)} · {core.esc(site)}</title>
+<title>{core.esc(doc_title)}</title>
 <meta name="description" content="{core.esc(desc)}">
 {links}
 <link rel="icon" type="image/x-icon" href="{icon_url()}">
