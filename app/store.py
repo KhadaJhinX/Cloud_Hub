@@ -298,7 +298,7 @@ DEFAULT_SETTINGS = {
     "expire_remind_days": "3",
     "traffic_reset_days": "30",
     "currency": "CNY",
-    "epay_url": "https://5.180.98.145:8004",
+    "epay_url": "https://kjyzf.kj38.xyz",
     "epay_api_url": "http://pay-hub:8003",
     "epay_pid": "",
     "epay_key": "",
