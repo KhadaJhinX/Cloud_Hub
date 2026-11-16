@@ -12,6 +12,7 @@ import os
 import secrets
 import sqlite3
 import time
+from urllib.parse import urlparse
 
 
 def hash_password(password, salt=None):
@@ -25,8 +26,8 @@ def hash_password(password, salt=None):
 CLOUD_DB = os.environ.get("CLOUD_DB", "/root/Cloud_Hub/data/cloud_hub.db")
 PAY_DB = os.environ.get("PAY_DB", "/root/Pay_Hub/data/pay_hub.db")
 
-SITE = "https://5.180.98.145:8006"
-EPAY_PUB = "https://5.180.98.145:8004"
+SITE = os.environ.get("CLOUD_SITE", "https://kjyzj.kj38.xyz")
+EPAY_PUB = os.environ.get("EPAY_PUB", "https://kjyzf.kj38.xyz")
 EPAY_API = "http://pay-hub:8003"
 PID = os.environ.get("EPAY_PID", "")
 KEY = os.environ.get("EPAY_KEY", "")
@@ -246,7 +247,7 @@ pay = sqlite3.connect(PAY_DB)
 row = pay.execute("select value from settings where key='notify_whitelist'").fetchone()
 cur_wl = (row[0] if row else "") or ""
 items = [x.strip() for x in cur_wl.split(",") if x.strip()]
-for host in ("5.180.98.145:8006",):
+for host in (urlparse(SITE).netloc,):
     if host not in items:
         items.append(host)
 new_wl = ",".join(items)
